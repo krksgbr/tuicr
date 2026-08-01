@@ -4,8 +4,12 @@
 //! branch chip, summary, author/date) consistent across surfaces.
 
 use chrono::{DateTime, Utc};
-use ratatui::style::Style;
-use ratatui::text::{Line, Span};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::Style,
+    text::{Line, Span},
+};
 
 use crate::app::{STAGED_SELECTION_ID, UNSTAGED_SELECTION_ID};
 use crate::theme::Theme;
@@ -135,6 +139,24 @@ pub fn render_commit_row<'a>(spec: &CommitRowSpec<'a>) -> Line<'a> {
     Line::from(spans)
 }
 
+pub fn paint_commit_cursor_row_background(
+    buffer: &mut Buffer,
+    area: Rect,
+    cursor_row: usize,
+    scroll_offset: usize,
+    theme: &Theme,
+) {
+    let Some(visible_row) = cursor_row.checked_sub(scroll_offset) else {
+        return;
+    };
+    if visible_row >= area.height as usize {
+        return;
+    }
+
+    let row = Rect::new(area.x, area.y + visible_row as u16, area.width, 1);
+    buffer.set_style(row, Style::default().bg(theme.bg_highlight));
+}
+
 /// Compact relative time used in selector rows: `5m`, `3h`, `2d`, `6w`, `4mo`,
 /// `2y`, or `just now`. Mirrors `format_relative_time` in `selector.rs` but
 /// without the trailing "ago" so rows stay tight.
@@ -169,6 +191,7 @@ pub fn format_relative_short(time: &DateTime<Utc>) -> String {
 mod tests {
     use super::*;
     use chrono::TimeZone;
+    use ratatui::widgets::{Paragraph, Widget};
 
     fn commit(id: &str, summary: &str, branch: Option<&str>) -> CommitInfo {
         CommitInfo {
@@ -207,6 +230,25 @@ mod tests {
         assert!(text.starts_with(CURSOR_GLYPH), "got: {text:?}");
     }
 
+    #[test]
+    fn should_fill_cursor_background_across_available_row_width() {
+        let theme = Theme::dark();
+        let commit = commit("abc1234", "Add feature", Some("main"));
+        let line = render_commit_row(&CommitRowSpec {
+            commit: &commit,
+            is_cursor: true,
+            is_selected: false,
+            is_reviewed: false,
+            theme: &theme,
+        });
+        let area = Rect::new(0, 0, 120, 1);
+        let mut buffer = Buffer::empty(area);
+        Paragraph::new(line).render(area, &mut buffer);
+
+        paint_commit_cursor_row_background(&mut buffer, area, 0, 0, &theme);
+
+        assert_eq!(buffer[(area.width - 1, 0)].bg, theme.bg_highlight);
+    }
     #[test]
     fn should_render_range_bar_when_selected() {
         // given

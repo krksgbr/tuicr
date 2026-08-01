@@ -6,7 +6,7 @@ use ratatui::{
 };
 
 use crate::app::{App, FocusedPanel};
-use crate::ui::commit_row::{CommitRowSpec, render_commit_row};
+use crate::ui::commit_row::{CommitRowSpec, paint_commit_cursor_row_background, render_commit_row};
 use crate::ui::styles;
 
 pub(super) fn render_inline_commit_selector(frame: &mut Frame, app: &mut App, area: Rect) {
@@ -72,5 +72,13 @@ pub(super) fn render_inline_commit_selector(frame: &mut Frame, app: &mut App, ar
     frame.render_widget(
         Paragraph::new(visible_items).style(styles::panel_style(theme)),
         inner,
+    );
+    let cursor_row = app.commit_data_index(app.commit_list_cursor);
+    paint_commit_cursor_row_background(
+        frame.buffer_mut(),
+        inner,
+        cursor_row,
+        app.commit_list_scroll_offset,
+        theme,
     );
 }

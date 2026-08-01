@@ -10,7 +10,8 @@ use crate::app::{App, TargetTab};
 use crate::forge::selector::{PrTabStatus, PrTabView};
 use crate::forge::traits::PullRequestListScope;
 use crate::ui::commit_row::{
-    CURSOR_GLYPH, CommitRowSpec, format_relative_short, render_commit_row,
+    CURSOR_GLYPH, CommitRowSpec, format_relative_short, paint_commit_cursor_row_background,
+    render_commit_row,
 };
 use crate::ui::status_bar;
 use crate::ui::styles;
@@ -215,6 +216,13 @@ fn render_local_target_tab(frame: &mut Frame, app: &mut App, area: Rect) {
 
     let list = Paragraph::new(visible_items).style(styles::panel_style(&app.theme));
     frame.render_widget(list, area);
+    paint_commit_cursor_row_background(
+        frame.buffer_mut(),
+        area,
+        app.commit_list_cursor,
+        app.commit_list_scroll_offset,
+        &app.theme,
+    );
 }
 
 fn overflow_row<'a>(theme: &crate::theme::Theme, is_cursor: bool, label: &'a str) -> Line<'a> {
