@@ -411,6 +411,140 @@ fn should_keep_file_and_hunk_reviewed_state_independent() {
 }
 
 #[test]
+fn should_fold_file_without_marking_it_reviewed() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    let path = app.diff_files[0].display_path().clone();
+    let before = app.total_lines();
+
+    app.diff_state.cursor_line = app.calculate_file_scroll_offset(0);
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(app.is_file_collapsed(&app.diff_files[0]));
+    assert!(!app.session.is_file_reviewed(&path));
+    assert!(!app.dirty);
+    assert!(app.total_lines() < before);
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::FileHeader { file_idx: 0 }
+    ));
+    assert!(
+        !app.line_annotations
+            .iter()
+            .any(|line| { matches!(line, AnnotatedLine::DiffLine { file_idx: 0, .. }) })
+    );
+
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(!app.is_file_collapsed(&app.diff_files[0]));
+    assert_eq!(app.total_lines(), before);
+}
+
+#[test]
+fn should_temporarily_unfold_reviewed_file_without_changing_review_state() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    let path = app.diff_files[0].display_path().clone();
+
+    app.toggle_reviewed_for_file_idx(0, false);
+    app.diff_state.cursor_line = app.calculate_file_scroll_offset(0);
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(app.session.is_file_reviewed(&path));
+    assert!(!app.is_file_collapsed(&app.diff_files[0]));
+
+    app.toggle_reviewed_for_file_idx(0, false);
+
+    assert!(!app.session.is_file_reviewed(&path));
+    assert!(!app.file_visibility_overrides.contains_key(&path));
+    assert!(!app.is_file_collapsed(&app.diff_files[0]));
+}
+
+#[test]
+fn should_fold_hunk_without_marking_it_reviewed_or_rendering_adjacent_gap() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3), make_hunk(10, 2)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    let path = app.diff_files[0].display_path().clone();
+    let key = app.diff_files[0].hunk_review_key(0).unwrap();
+    let before = app.total_lines();
+
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(app.is_hunk_collapsed(0, 0));
+    assert!(!app.session.is_hunk_reviewed(&path, &key));
+    assert!(!app.dirty);
+    assert_eq!(app.total_lines(), before - 4);
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::HunkHeader {
+            file_idx: 0,
+            hunk_idx: 0
+        }
+    ));
+    assert!(!app.line_annotations.iter().any(|line| {
+        matches!(
+            line,
+            AnnotatedLine::Expander {
+                gap_id: GapId {
+                    file_idx: 0,
+                    hunk_idx: 1
+                },
+                ..
+            } | AnnotatedLine::HiddenLines {
+                gap_id: GapId {
+                    file_idx: 0,
+                    hunk_idx: 1
+                },
+                ..
+            }
+        )
+    }));
+
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(!app.is_hunk_collapsed(0, 0));
+    assert_eq!(app.total_lines(), before);
+}
+
+#[test]
+fn should_temporarily_unfold_reviewed_hunk_and_clear_override_on_review_toggle() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    let path = app.diff_files[0].display_path().clone();
+    let key = app.diff_files[0].hunk_review_key(0).unwrap();
+
+    app.diff_state.cursor_line = app.hunk_header_line(0, 0).expect("missing hunk header");
+    app.toggle_hunk_reviewed();
+    app.toggle_section_visibility_at_cursor();
+
+    assert!(app.session.is_hunk_reviewed(&path, &key));
+    assert!(!app.is_hunk_collapsed(0, 0));
+
+    app.toggle_hunk_reviewed();
+
+    assert!(!app.session.is_hunk_reviewed(&path, &key));
+    assert!(!app.hunk_visibility_overrides.contains_key(&path));
+    assert!(!app.is_hunk_collapsed(0, 0));
+}
+#[test]
+fn should_warn_when_folding_away_from_section_header() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
+    let mut app = build_app_with_files(vec![file], 20);
+
+    app.diff_state.cursor_line = hunk_diff_line(&app, 0, 0);
+    app.toggle_section_visibility_at_cursor();
+
+    assert_eq!(
+        app.message.as_ref().unwrap().content,
+        "Move cursor to a file or hunk header to fold"
+    );
+    assert_eq!(
+        app.message.as_ref().unwrap().message_type,
+        MessageType::Warning
+    );
+}
+#[test]
 fn should_expand_up_from_first_hunk() {
     // given: file with 50-line gap before first hunk (hunk starts at line 51)
     let file = make_file_with_hunks("test.rs", vec![make_hunk(51, 5)]);

@@ -573,6 +573,8 @@ impl App {
             diff_inner_area: None,
             commit_list_inner_area: None,
             diff_row_to_annotation: Vec::new(),
+            file_visibility_overrides: HashMap::new(),
+            hunk_visibility_overrides: HashMap::new(),
             expanded_dirs: HashSet::new(),
             expanded_top: HashMap::new(),
             expanded_bottom: HashMap::new(),

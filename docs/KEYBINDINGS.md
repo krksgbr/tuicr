@@ -111,6 +111,7 @@ Shown below the file tree when local comments or visible remote PR threads exist
 
 | Key | Action |
 |-----|--------|
+| `Space` on file/hunk header | Fold or unfold that section without changing reviewed state |
 | `r` | Toggle file reviewed |
 | `R` | Toggle hunk reviewed |
 | `c` | Add line comment (or file comment if not on a diff line) |

@@ -261,6 +261,7 @@ fn full_row_text(app: &App, annotation: &AnnotatedLine) -> String {
                         &app.theme,
                         h,
                         app.is_hunk_reviewed(*file_idx, *hunk_idx),
+                        app.is_hunk_collapsed(*file_idx, *hunk_idx),
                     )
                     .0
                 })

@@ -558,15 +558,20 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
 
                 // Hunk header
                 let is_hunk_reviewed = app.is_hunk_reviewed(file_idx, hunk_idx);
-                let (hunk_header_text, hunk_header_style) =
-                    hunk_header_text_and_style(&app.theme, hunk, is_hunk_reviewed);
+                let is_hunk_collapsed = app.is_hunk_collapsed(file_idx, hunk_idx);
+                let (hunk_header_text, hunk_header_style) = hunk_header_text_and_style(
+                    &app.theme,
+                    hunk,
+                    is_hunk_reviewed,
+                    is_hunk_collapsed,
+                );
                 let indicator = cursor_indicator_spaced(line_idx, current_line_idx);
                 lines.push(Line::from(vec![
                     Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
                     Span::styled(hunk_header_text, hunk_header_style),
                 ]));
                 line_idx += 1;
-                if is_hunk_reviewed {
+                if is_hunk_collapsed {
                     continue;
                 }
 
@@ -1768,7 +1773,7 @@ mod remote_comments_snapshot_tests {
         let body = body_text(&draw_unified_diff(&mut app));
 
         assert!(
-            body.contains("═══ README.md [M] "),
+            body.contains("═══ ▾ README.md [M] "),
             "expected full README.md file header in:\n{body}"
         );
     }

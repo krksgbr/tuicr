@@ -1340,6 +1340,10 @@ pub struct App {
     /// Visual-row -> annotation-index map for the diff viewport. Wrapped
     /// logical lines repeat their annotation index across multiple rows.
     pub diff_row_to_annotation: Vec<usize>,
+    /// Explicit session-local file visibility overrides. `true` means collapsed.
+    pub(crate) file_visibility_overrides: HashMap<PathBuf, bool>,
+    /// Explicit session-local hunk visibility overrides, keyed by stable hunk identity.
+    pub(crate) hunk_visibility_overrides: HashMap<PathBuf, HashMap<String, bool>>,
     pub expanded_dirs: HashSet<String>,
     /// Stores lines expanded downward from the upper boundary of each gap
     pub expanded_top: HashMap<GapId, Vec<DiffLine>>,

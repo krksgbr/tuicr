@@ -1102,7 +1102,7 @@ impl App {
 
                 // Hunk header + diff lines
                 content_lines += 1; // Hunk header
-                if self.is_hunk_reviewed(file_idx, hunk_idx) {
+                if self.is_hunk_collapsed(file_idx, hunk_idx) {
                     continue;
                 }
 

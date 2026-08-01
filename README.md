@@ -270,6 +270,7 @@ A first-session cheatsheet. Press `?` inside tuicr for the full reference.
 | `I` / `E` (file tree) | Clear the include / exclude filter |
 | `c` / `C` | Add line / file comment |
 | `v` / `V` | Visual mode (range comment) |
+| `Space` on file/hunk header | Fold or unfold that section |
 | `r` | Toggle file reviewed |
 | `R` | Toggle hunk reviewed |
 | `e` | Open focused file in `$EDITOR` |

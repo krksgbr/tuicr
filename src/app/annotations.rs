@@ -308,7 +308,7 @@ impl App {
                     // Hunk header
                     self.line_annotations
                         .push(AnnotatedLine::HunkHeader { file_idx, hunk_idx });
-                    if self.is_hunk_reviewed(file_idx, hunk_idx) {
+                    if self.is_hunk_collapsed(file_idx, hunk_idx) {
                         continue;
                     }
 

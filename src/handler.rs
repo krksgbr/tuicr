@@ -1507,6 +1507,7 @@ pub fn handle_diff_action(app: &mut App, action: Action) {
                 }
             }
         }
+        Action::ToggleExpand => app.toggle_section_visibility_at_cursor(),
         Action::SelectFileFull => {
             if let Some(hit) = app.get_gap_at_cursor() {
                 match hit {

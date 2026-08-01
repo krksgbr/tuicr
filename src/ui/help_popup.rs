@@ -188,6 +188,13 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
         Line::from(vec![
             Span::styled(
+                "  Space     ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Fold/unfold file or hunk at header"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  Tab/S-Tab ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),

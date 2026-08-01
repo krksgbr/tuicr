@@ -191,6 +191,7 @@ impl App {
             return;
         };
 
+        self.file_visibility_overrides.remove(&path);
         if let Some(review) = self.session.get_file_mut(&path) {
             review.reviewed = !review.reviewed;
             self.dirty = true;
@@ -223,10 +224,23 @@ impl App {
         }
     }
 
-    fn hunk_review_target(&self, file_idx: usize, hunk_idx: usize) -> Option<(PathBuf, String)> {
+    fn hunk_target(&self, file_idx: usize, hunk_idx: usize) -> Option<(PathBuf, String)> {
         let file = self.diff_files.get(file_idx)?;
         let key = file.hunk_review_key(hunk_idx)?;
         Some((file.display_path().clone(), key))
+    }
+
+    fn clear_hunk_visibility_override(&mut self, path: &Path, key: &str) {
+        let remove_file_entry =
+            self.hunk_visibility_overrides
+                .get_mut(path)
+                .is_some_and(|overrides| {
+                    overrides.remove(key);
+                    overrides.is_empty()
+                });
+        if remove_file_entry {
+            self.hunk_visibility_overrides.remove(path);
+        }
     }
 
     pub(in crate::app) fn hunk_header_line(
@@ -256,17 +270,41 @@ impl App {
             _ => return false,
         }
 
-        let Some((path, key)) = self.hunk_review_target(file_idx, hunk_idx) else {
+        let Some((path, key)) = self.hunk_target(file_idx, hunk_idx) else {
             return false;
         };
         self.session.is_hunk_reviewed(&path, &key)
     }
 
+    pub fn is_hunk_collapsed(&self, file_idx: usize, hunk_idx: usize) -> bool {
+        let Some(file) = self.diff_files.get(file_idx) else {
+            return false;
+        };
+        let path = file.display_path();
+        let overrides = self.hunk_visibility_overrides.get(path);
+        let has_reviewed_hunks = self
+            .session
+            .files
+            .get(path)
+            .is_some_and(|review| !review.reviewed_hunks.is_empty());
+        if overrides.is_none() && !has_reviewed_hunks {
+            return false;
+        }
+
+        let Some((path, key)) = self.hunk_target(file_idx, hunk_idx) else {
+            return false;
+        };
+        overrides
+            .and_then(|entries| entries.get(&key))
+            .copied()
+            .unwrap_or_else(|| self.session.is_hunk_reviewed(&path, &key))
+    }
+
     pub fn should_render_gap_before_hunk(&self, file_idx: usize, hunk_idx: usize) -> bool {
-        // Reviewed hunks collapse as a complete review unit: their body and
-        // adjoining hidden-context controls disappear with the header.
-        !self.is_hunk_reviewed(file_idx, hunk_idx)
-            && (hunk_idx == 0 || !self.is_hunk_reviewed(file_idx, hunk_idx - 1))
+        // Collapsed hunks behave as complete units: their bodies and adjoining
+        // hidden-context controls disappear with their headers.
+        !self.is_hunk_collapsed(file_idx, hunk_idx)
+            && (hunk_idx == 0 || !self.is_hunk_collapsed(file_idx, hunk_idx - 1))
     }
 
     pub fn toggle_hunk_reviewed(&mut self) {
@@ -275,11 +313,12 @@ impl App {
             return;
         };
 
-        let Some((path, key)) = self.hunk_review_target(file_idx, hunk_idx) else {
+        let Some((path, key)) = self.hunk_target(file_idx, hunk_idx) else {
             self.set_warning("Move cursor to a hunk to toggle reviewed");
             return;
         };
 
+        self.clear_hunk_visibility_override(&path, &key);
         let Some(review) = self.session.get_file_mut(&path) else {
             return;
         };
@@ -303,32 +342,89 @@ impl App {
         }
     }
 
+<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/left_reviewed.rs
 <<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/left_reviewed.rs
     /// Files currently shown. Excludes anything hidden by the file-tree
     /// include/exclude filters so the header and tree title describe what is
     /// actually on screen.
 ||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/base_reviewed.rs
 =======
+||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/base_reviewed.rs
+=======
+    /// Toggle the explicit visibility override for the file or hunk header at
+    /// the cursor. Review state is intentionally left untouched.
+    pub fn toggle_section_visibility_at_cursor(&mut self) {
+        let Some(annotation) = self
+            .line_annotations
+            .get(self.diff_state.cursor_line)
+            .cloned()
+        else {
+            self.set_warning("Move cursor to a file or hunk header to fold");
+            return;
+        };
+
+        match annotation {
+            AnnotatedLine::FileHeader { file_idx } => {
+                let Some(file) = self.diff_files.get(file_idx) else {
+                    return;
+                };
+                let path = file.display_path().clone();
+                let collapsed = !self.is_file_collapsed(file);
+                self.file_visibility_overrides.insert(path, collapsed);
+                self.diff_state.current_file_idx = file_idx;
+                self.rebuild_annotations();
+                self.diff_state.cursor_line = self.calculate_file_scroll_offset(file_idx);
+                self.ensure_cursor_visible();
+                self.set_message(if collapsed {
+                    "File folded"
+                } else {
+                    "File unfolded"
+                });
+            }
+            AnnotatedLine::HunkHeader { file_idx, hunk_idx } => {
+                let Some((path, key)) = self.hunk_target(file_idx, hunk_idx) else {
+                    return;
+                };
+                let collapsed = !self.is_hunk_collapsed(file_idx, hunk_idx);
+                self.hunk_visibility_overrides
+                    .entry(path)
+                    .or_default()
+                    .insert(key, collapsed);
+                self.diff_state.current_file_idx = file_idx;
+                self.rebuild_annotations();
+                if let Some(tree_idx) = self.file_idx_to_tree_idx(file_idx) {
+                    self.file_list_state.select(tree_idx);
+                }
+                if let Some(header_line) = self.hunk_header_line(file_idx, hunk_idx) {
+                    self.diff_state.cursor_line = header_line;
+                }
+                self.ensure_cursor_visible();
+                self.set_message(if collapsed {
+                    "Hunk folded"
+                } else {
+                    "Hunk unfolded"
+                });
+            }
+            _ => self.set_warning("Move cursor to a file or hunk header to fold"),
+        }
+    }
+
+>>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/right_reviewed.rs
     /// Whether a file's diff body is hidden, leaving only its header row.
     ///
-    /// Reviewed files collapse so a long review stream shrinks as it is
-    /// worked through. The annotation builder, both diff renderers, and the
-    /// scroll-height math all have to agree on this or the cursor lands on
-    /// rows that aren't drawn, so they share this one predicate.
+    /// Explicit session-local visibility wins over the default reviewed-file
+    /// policy. All annotation, rendering, and scroll-height paths share this
+    /// predicate so their row models cannot drift apart.
     ///
-    /// Deliberately says nothing about single-file view: the call sites
-    /// disagree about it (`file_render_height` ignores it, the renderers
-    /// honor it), so each keeps its own gate rather than having one folded
-    /// in here.
-    ///
-    /// Both renderers and `hunk_positions` call this once per file per
-    /// frame, so it has to stay cheap — currently a single map lookup.
-    /// Callers reach it through a `!is_single_file_view` branch that is
-    /// exclusive with the reviewed-banner branch, so no site pays for two
-    /// lookups to decide one thing.
+    /// Deliberately says nothing about single-file view: each caller keeps its
+    /// existing single-file gate.
     #[inline]
     pub fn is_file_collapsed(&self, file: &DiffFile) -> bool {
-        self.session.is_file_reviewed(file.display_path())
+        let path = file.display_path();
+        self.file_visibility_overrides
+            .get(path)
+            .copied()
+            .unwrap_or_else(|| self.session.is_file_reviewed(path))
     }
 
 >>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/right_reviewed.rs

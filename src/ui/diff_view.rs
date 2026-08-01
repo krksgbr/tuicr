@@ -33,14 +33,21 @@ pub(super) const REVIEWED_BANNER_TEXT: &str = "  Marked reviewed -- r to re-open
 /// single width computation (`row_height`).
 pub(super) fn file_header_prefix_text(app: &App, file: &DiffFile) -> String {
     let path = file.display_path();
-    let is_reviewed = app.session.is_file_reviewed(path);
-    let review_mark = if is_reviewed { "✓ " } else { "" };
+    let fold_mark = if app.is_file_collapsed(file) {
+        "▸"
+    } else {
+        "▾"
+    };
+    let review_mark = if app.session.is_file_reviewed(path) {
+        "✓ "
+    } else {
+        ""
+    };
     if file.is_commit_message || app.is_pristine_mode {
-        format!("═══ {}{} ", review_mark, path.display())
+        format!("═══ {fold_mark} {review_mark}{} ", path.display())
     } else {
         format!(
-            "═══ {}{} [{}] ",
-            review_mark,
+            "═══ {fold_mark} {review_mark}{} [{}] ",
             path.display(),
             file.status.as_char()
         )
@@ -281,15 +288,17 @@ pub(super) fn hunk_header_text_and_style(
     theme: &Theme,
     hunk: &DiffHunk,
     is_hunk_reviewed: bool,
+    is_hunk_collapsed: bool,
 ) -> (String, Style) {
-    if is_hunk_reviewed {
-        (format!("✓ {}", hunk.header), styles::reviewed_style(theme))
+    let fold_mark = if is_hunk_collapsed { "▸" } else { "▾" };
+    let review_mark = if is_hunk_reviewed { "✓ " } else { "" };
+    let text = format!("{fold_mark} {review_mark}{}", hunk.header);
+    let style = if is_hunk_reviewed {
+        styles::reviewed_style(theme)
     } else {
-        (
-            hunk.header.to_string(),
-            styles::diff_hunk_header_style(theme),
-        )
-    }
+        styles::diff_hunk_header_style(theme)
+    };
+    (text, style)
 }
 
 /// Render an expander line with direction arrow
