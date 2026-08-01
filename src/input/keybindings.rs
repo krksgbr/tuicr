@@ -719,6 +719,14 @@ mod tests {
     }
 
     #[test]
+    fn should_map_brackets_to_section_navigation_in_normal_mode() {
+        let action = map_normal_mode(key(KeyCode::Char(']')), DEFAULT_LEADER_KEY);
+        assert_eq!(action, Action::NextHunk);
+
+        let action = map_normal_mode(key(KeyCode::Char('[')), DEFAULT_LEADER_KEY);
+        assert_eq!(action, Action::PrevHunk);
+    }
+    #[test]
     fn should_not_map_digits_in_command_mode() {
         for d in 0..=9u8 {
             let c = (b'0' + d) as char;

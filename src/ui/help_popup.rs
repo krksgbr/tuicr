@@ -142,7 +142,7 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
                 "  [/]       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),
-            Span::raw("Jump to prev/next hunk"),
+            Span::raw("Jump to prev/next file or hunk section"),
         ]),
         Line::from(vec![
             Span::styled(

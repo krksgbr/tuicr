@@ -423,7 +423,7 @@ fn primed_walk_clears_on_non_overflow_cursor_move() {
 }
 
 #[test]
-fn next_hunk_crosses_into_next_file_in_single_file_view() {
+fn next_section_crosses_into_next_file_in_single_file_view() {
     let files = vec![
         file("a.rs", vec![hunk(1, 3), hunk(10, 3)]),
         file("b.rs", vec![hunk(1, 3), hunk(10, 3)]),
@@ -432,19 +432,22 @@ fn next_hunk_crosses_into_next_file_in_single_file_view() {
     app.is_single_file_view = true;
     app.diff_state.current_file_idx = 0;
     app.rebuild_annotations();
-    let positions = app.hunk_positions();
-    let last_hunk = *positions.last().expect("a.rs has two hunks");
-    app.diff_state.cursor_line = last_hunk;
+    let positions = app.section_header_positions();
+    let last_section = *positions.last().expect("a.rs has two hunks");
+    app.diff_state.cursor_line = last_section;
 
     // From a.rs's last hunk, `]` should land on b.rs's first hunk.
-    app.next_hunk();
+    app.next_section();
     assert_eq!(app.diff_state.current_file_idx, 1);
-    let new_first = *app.hunk_positions().first().expect("b.rs has hunks");
+    let new_first = *app
+        .section_header_positions()
+        .first()
+        .expect("b.rs has hunks");
     assert_eq!(app.diff_state.cursor_line, new_first);
 }
 
 #[test]
-fn prev_hunk_crosses_into_prev_file_in_single_file_view() {
+fn prev_section_crosses_into_prev_file_in_single_file_view() {
     let files = vec![
         file("a.rs", vec![hunk(1, 3), hunk(10, 3)]),
         file("b.rs", vec![hunk(1, 3), hunk(10, 3)]),
@@ -453,13 +456,19 @@ fn prev_hunk_crosses_into_prev_file_in_single_file_view() {
     app.is_single_file_view = true;
     app.diff_state.current_file_idx = 1;
     app.rebuild_annotations();
-    let first_hunk = *app.hunk_positions().first().expect("b.rs has hunks");
-    app.diff_state.cursor_line = first_hunk;
+    let first_section = *app
+        .section_header_positions()
+        .first()
+        .expect("b.rs has hunks");
+    app.diff_state.cursor_line = first_section;
 
     // From b.rs's first hunk, `[` should land on a.rs's last hunk.
-    app.prev_hunk();
+    app.prev_section();
     assert_eq!(app.diff_state.current_file_idx, 0);
-    let new_last = *app.hunk_positions().last().expect("a.rs has hunks");
+    let new_last = *app
+        .section_header_positions()
+        .last()
+        .expect("a.rs has hunks");
     assert_eq!(app.diff_state.cursor_line, new_last);
 }
 

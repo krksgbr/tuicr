@@ -527,6 +527,55 @@ fn should_temporarily_unfold_reviewed_hunk_and_clear_override_on_review_toggle()
     assert!(!app.hunk_visibility_overrides.contains_key(&path));
     assert!(!app.is_hunk_collapsed(0, 0));
 }
+
+#[test]
+fn should_navigate_to_exact_section_headers_across_context_gaps() {
+    let file = make_file_with_hunks("test.rs", vec![make_hunk(10, 3)]);
+    let mut app = build_app_with_files(vec![file], 20);
+    let file_header = app.calculate_file_scroll_offset(0);
+    let hunk_header = app.hunk_header_line(0, 0).expect("missing hunk header");
+    let diff_line = hunk_diff_line(&app, 0, 0);
+
+    app.diff_state.cursor_line = file_header;
+    app.next_section();
+    assert_eq!(app.diff_state.cursor_line, hunk_header);
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::HunkHeader {
+            file_idx: 0,
+            hunk_idx: 0
+        }
+    ));
+
+    app.diff_state.cursor_line = diff_line;
+    app.prev_section();
+    assert_eq!(app.diff_state.cursor_line, hunk_header);
+}
+
+#[test]
+fn should_navigate_file_and_hunk_headers_while_skipping_collapsed_bodies() {
+    let files = vec![
+        make_file_with_hunks("a.rs", vec![make_hunk(1, 3)]),
+        make_file_with_hunks("b.rs", vec![make_hunk(10, 3)]),
+    ];
+    let mut app = build_app_with_files(files, 20);
+    let first_hunk = app.hunk_header_line(0, 0).expect("missing first hunk");
+    let second_file_header = app.calculate_file_scroll_offset(1);
+
+    app.diff_state.cursor_line = second_file_header;
+    app.toggle_section_visibility_at_cursor();
+    app.diff_state.cursor_line = first_hunk;
+
+    app.next_section();
+    assert_eq!(app.diff_state.cursor_line, second_file_header);
+    assert!(matches!(
+        app.line_annotations[app.diff_state.cursor_line],
+        AnnotatedLine::FileHeader { file_idx: 1 }
+    ));
+
+    app.next_section();
+    assert_eq!(app.diff_state.cursor_line, second_file_header);
+}
 #[test]
 fn should_warn_when_folding_away_from_section_header() {
     let file = make_file_with_hunks("test.rs", vec![make_hunk(1, 3)]);
@@ -544,6 +593,7 @@ fn should_warn_when_folding_away_from_section_header() {
         MessageType::Warning
     );
 }
+
 #[test]
 fn should_expand_up_from_first_hunk() {
     // given: file with 50-line gap before first hunk (hunk starts at line 51)

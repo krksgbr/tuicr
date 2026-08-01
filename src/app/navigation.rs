@@ -828,6 +828,7 @@ impl App {
         None
     }
 
+<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/left_navigation.rs
     /// Render-line indices of every visible hunk header. Respects
     /// single-file view (only the current file's hunks) and the
     /// reviewed-collapse behavior in multi-file view (skipped entirely)
@@ -873,16 +874,76 @@ impl App {
             cumulative += 1; // trailing spacing or "next file" hint
         }
         positions
+||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/base_navigation.rs
+    /// Render-line indices of every visible hunk header. Respects
+    /// single-file view (only the current file's hunks) and the
+    /// reviewed-collapse behavior in multi-file view (skipped entirely)
+    /// versus single-file view (body rendered under a banner).
+    pub(in crate::app) fn hunk_positions(&self) -> Vec<usize> {
+        let single = self.is_single_file_view;
+        let current_idx = self.diff_state.current_file_idx;
+        let mut positions = Vec::new();
+        let mut cumulative = self.review_comments_render_height();
+        for (file_idx, file) in self.diff_files.iter().enumerate() {
+            if single && file_idx != current_idx {
+                continue;
+            }
+            let path = file.display_path();
+
+            // Mutually exclusive, so only one file-state lookup per file.
+            if !single {
+                cumulative += 1; // File header
+                if self.is_file_collapsed(file) {
+                    // multi-file collapsed: no body, no trailing spacing
+                    continue;
+                }
+            } else if self.session.is_file_reviewed(path) {
+                cumulative += 1; // banner
+            }
+            if let Some(review) = self.session.files.get(path) {
+                cumulative += review.file_comments.len();
+            }
+            if file.is_binary || file.hunks.is_empty() {
+                cumulative += 1;
+            } else {
+                for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
+                    positions.push(cumulative);
+                    cumulative += 1;
+                    if !self.is_hunk_reviewed(file_idx, hunk_idx) {
+                        cumulative += hunk.lines.len();
+                    }
+                }
+            }
+            cumulative += 1; // trailing spacing or "next file" hint
+        }
+        positions
+=======
+    /// Annotation indices of every visible file or hunk header. Because this
+    /// reads the rendered annotation stream directly, context gaps, comments,
+    /// and collapsed sections cannot shift navigation targets.
+    pub(in crate::app) fn section_header_positions(&self) -> Vec<usize> {
+        self.line_annotations
+            .iter()
+            .enumerate()
+            .filter_map(|(line_idx, annotation)| {
+                matches!(
+                    annotation,
+                    AnnotatedLine::FileHeader { .. } | AnnotatedLine::HunkHeader { .. }
+                )
+                .then_some(line_idx)
+            })
+            .collect()
+>>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
     }
 
-    pub fn next_hunk(&mut self) {
-        // Hunk navigation is a deliberate move, not a continuation of a
+    pub fn next_section(&mut self) {
+        // Section navigation is a deliberate move, not a continuation of a
         // boundary walk. Clear any in-flight cursor-walk arming.
         self.primed_walk_next = false;
         self.primed_walk_prev = false;
         self.down_released_since_arm = false;
         self.up_released_since_arm = false;
-        for pos in self.hunk_positions() {
+        for pos in self.section_header_positions() {
             if pos > self.diff_state.cursor_line {
                 self.diff_state.cursor_line = pos;
                 self.ensure_cursor_visible();
@@ -890,9 +951,8 @@ impl App {
                 return;
             }
         }
-        // No further hunks in the current frame. Single-file view crosses
-        // into the next file's first hunk so `]` can step the codebase
-        // hunk-by-hunk without breaking on file boundaries.
+        // A single-file frame omits file headers. Cross into the next file so
+        // `]` can still walk every visible collapsible section in the review.
         if self.is_single_file_view {
             // Step over files hidden by a file-tree filter: they render
             // nothing, so landing on one would show an empty pane.
@@ -900,7 +960,7 @@ impl App {
                 .find(|&idx| self.file_idx_passes_filter(idx));
             if let Some(next_idx) = next_idx {
                 self.jump_to_file(next_idx);
-                if let Some(&first) = self.hunk_positions().first() {
+                if let Some(&first) = self.section_header_positions().first() {
                     self.diff_state.cursor_line = first;
                     self.ensure_cursor_visible();
                     self.update_current_file_from_cursor();
@@ -909,12 +969,12 @@ impl App {
         }
     }
 
-    pub fn prev_hunk(&mut self) {
+    pub fn prev_section(&mut self) {
         self.primed_walk_next = false;
         self.primed_walk_prev = false;
         self.down_released_since_arm = false;
         self.up_released_since_arm = false;
-        let positions = self.hunk_positions();
+        let positions = self.section_header_positions();
         for &pos in positions.iter().rev() {
             if pos < self.diff_state.cursor_line {
                 self.diff_state.cursor_line = pos;
@@ -923,6 +983,7 @@ impl App {
                 return;
             }
         }
+<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/left_navigation.rs
         // Symmetric to next_hunk: in single-file view, fall through to the
         // previous file's last hunk so `[` keeps stepping backward across
         // files.
@@ -931,17 +992,33 @@ impl App {
                 .rev()
                 .find(|&idx| self.file_idx_passes_filter(idx))
         {
+||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/base_navigation.rs
+        // Symmetric to next_hunk: in single-file view, fall through to the
+        // previous file's last hunk so `[` keeps stepping backward across
+        // files.
+        if self.is_single_file_view && self.diff_state.current_file_idx > 0 {
+            let prev_idx = self.diff_state.current_file_idx - 1;
+=======
+        // Symmetric to next_section: a single-file frame can continue at the
+        // previous file's last visible collapsible section.
+        if self.is_single_file_view && self.diff_state.current_file_idx > 0 {
+            let prev_idx = self.diff_state.current_file_idx - 1;
+>>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
             self.jump_to_file(prev_idx);
-            if let Some(&last) = self.hunk_positions().last() {
+            if let Some(&last) = self.section_header_positions().last() {
                 self.diff_state.cursor_line = last;
                 self.ensure_cursor_visible();
                 self.update_current_file_from_cursor();
-                return;
             }
         }
-        self.diff_state.cursor_line = 0;
-        self.ensure_cursor_visible();
-        self.update_current_file_from_cursor();
+    }
+
+    pub fn next_hunk(&mut self) {
+        self.next_section();
+    }
+
+    pub fn prev_hunk(&mut self) {
+        self.prev_section();
     }
 
     pub(in crate::app) fn calculate_file_scroll_offset(&self, file_idx: usize) -> usize {

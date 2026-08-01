@@ -262,7 +262,7 @@ A first-session cheatsheet. Press `?` inside tuicr for the full reference.
 | `Ctrl-d` / `Ctrl-u` | Half-page down / up |
 | `g` / `G` | Top / bottom |
 | `{` / `}` | Previous / next file |
-| `[` / `]` | Previous / next hunk |
+| `[` / `]` | Previous / next collapsible file or hunk section |
 | `m` / `M` | Next / previous comment |
 | `/` | Search the diff, the file tree, or help — whichever is focused/open (case-insensitive) |
 | `n` / `N` | Next / previous search match (wraps); matches stay highlighted — `Esc` clears |

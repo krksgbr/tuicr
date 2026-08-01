@@ -191,7 +191,7 @@ Repository-managed agent integrations:
 - **Collaborative session writes**: session JSON saves use a storage lock plus temp-file rename, with stale sidecar lock recovery if a process crashes while holding the lock. The TUI keeps a persisted-session snapshot so polling, `:e`, and autosave can merge external `tuicr review add` comments without overwriting local edits.
 - **Clipboard**: Uses `arboard` crate for cross-platform clipboard support
 - **Manual folding**: `Space` on a file/hunk header stores an ephemeral visibility override keyed by file path or stable hunk review key. Explicit visibility overrides the default reviewed-collapse policy; `r`/`R` clear the corresponding override. `is_file_collapsed()`/`is_hunk_collapsed()` must stay synchronized across annotations, both renderers, navigation, gaps, and row-height calculations.
-- **Hunk navigation**: `next_hunk()`/`prev_hunk()` calculate positions by iterating through files
+- **Section navigation**: `next_section()`/`prev_section()` derive visible file and hunk header targets directly from `line_annotations`, avoiding cursor drift from context gaps, comments, or collapsed sections.
 - **Ignore filtering**: `.tuicrignore` is applied whenever diffs are loaded/reloaded
 - **File-tree filters**: `i`/`e` regex filters narrow the tree *and* the diff at render/measure
   time (`App::file_passes_filter`), unlike `.tuicrignore` which drops files at load time. They
