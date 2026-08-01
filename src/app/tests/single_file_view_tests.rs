@@ -444,6 +444,7 @@ fn next_section_crosses_into_next_file_in_single_file_view() {
         .first()
         .expect("b.rs has hunks");
     assert_eq!(app.diff_state.cursor_line, new_first);
+    assert_eq!(app.diff_state.scroll_offset, new_first);
 }
 
 #[test]
@@ -470,6 +471,7 @@ fn prev_section_crosses_into_prev_file_in_single_file_view() {
         .last()
         .expect("a.rs has hunks");
     assert_eq!(app.diff_state.cursor_line, new_last);
+    assert_eq!(app.diff_state.scroll_offset, new_last);
 }
 
 #[test]

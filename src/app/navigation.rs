@@ -936,6 +936,16 @@ impl App {
 >>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
     }
 
+    /// Move to a collapsible section and place its header at the top of the
+    /// scrollable diff viewport. Unlike ordinary cursor movement, section
+    /// navigation deliberately permits trailing blank rows near EOF so the
+    /// target section gets the maximum available forward context.
+    fn jump_to_section_header(&mut self, line_idx: usize) {
+        self.diff_state.cursor_line = line_idx;
+        self.diff_state.scroll_offset = line_idx.min(self.max_scroll_offset());
+        self.update_current_file_from_cursor();
+    }
+
     pub fn next_section(&mut self) {
         // Section navigation is a deliberate move, not a continuation of a
         // boundary walk. Clear any in-flight cursor-walk arming.
@@ -945,9 +955,7 @@ impl App {
         self.up_released_since_arm = false;
         for pos in self.section_header_positions() {
             if pos > self.diff_state.cursor_line {
-                self.diff_state.cursor_line = pos;
-                self.ensure_cursor_visible();
-                self.update_current_file_from_cursor();
+                self.jump_to_section_header(pos);
                 return;
             }
         }
@@ -961,9 +969,7 @@ impl App {
             if let Some(next_idx) = next_idx {
                 self.jump_to_file(next_idx);
                 if let Some(&first) = self.section_header_positions().first() {
-                    self.diff_state.cursor_line = first;
-                    self.ensure_cursor_visible();
-                    self.update_current_file_from_cursor();
+                    self.jump_to_section_header(first);
                 }
             }
         }
@@ -977,9 +983,7 @@ impl App {
         let positions = self.section_header_positions();
         for &pos in positions.iter().rev() {
             if pos < self.diff_state.cursor_line {
-                self.diff_state.cursor_line = pos;
-                self.ensure_cursor_visible();
-                self.update_current_file_from_cursor();
+                self.jump_to_section_header(pos);
                 return;
             }
         }
@@ -1006,9 +1010,7 @@ impl App {
 >>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
             self.jump_to_file(prev_idx);
             if let Some(&last) = self.section_header_positions().last() {
-                self.diff_state.cursor_line = last;
-                self.ensure_cursor_visible();
-                self.update_current_file_from_cursor();
+                self.jump_to_section_header(last);
             }
         }
     }

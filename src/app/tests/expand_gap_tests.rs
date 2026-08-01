@@ -539,6 +539,7 @@ fn should_navigate_to_exact_section_headers_across_context_gaps() {
     app.diff_state.cursor_line = file_header;
     app.next_section();
     assert_eq!(app.diff_state.cursor_line, hunk_header);
+    assert_eq!(app.diff_state.scroll_offset, hunk_header);
     assert!(matches!(
         app.line_annotations[app.diff_state.cursor_line],
         AnnotatedLine::HunkHeader {
@@ -550,6 +551,7 @@ fn should_navigate_to_exact_section_headers_across_context_gaps() {
     app.diff_state.cursor_line = diff_line;
     app.prev_section();
     assert_eq!(app.diff_state.cursor_line, hunk_header);
+    assert_eq!(app.diff_state.scroll_offset, hunk_header);
 }
 
 #[test]
@@ -568,6 +570,7 @@ fn should_navigate_file_and_hunk_headers_while_skipping_collapsed_bodies() {
 
     app.next_section();
     assert_eq!(app.diff_state.cursor_line, second_file_header);
+    assert_eq!(app.diff_state.scroll_offset, second_file_header);
     assert!(matches!(
         app.line_annotations[app.diff_state.cursor_line],
         AnnotatedLine::FileHeader { file_idx: 1 }
@@ -575,6 +578,26 @@ fn should_navigate_file_and_hunk_headers_while_skipping_collapsed_bodies() {
 
     app.next_section();
     assert_eq!(app.diff_state.cursor_line, second_file_header);
+}
+
+#[test]
+fn should_top_anchor_last_section_and_allow_blank_rows_below_content() {
+    let file = make_file_with_hunks(
+        "test.rs",
+        vec![make_hunk(1, 3), make_hunk(10, 3), make_hunk(20, 3)],
+    );
+    let mut app = build_app_with_files(vec![file], 30);
+    app.diff_state.viewport_height = 10;
+    let positions = app.section_header_positions();
+    let previous = positions[positions.len() - 2];
+    let last = positions[positions.len() - 1];
+    app.diff_state.cursor_line = previous;
+
+    app.next_section();
+
+    assert_eq!(app.diff_state.cursor_line, last);
+    assert_eq!(app.diff_state.scroll_offset, last);
+    assert!(last + app.diff_state.viewport_height > app.total_lines());
 }
 #[test]
 fn should_warn_when_folding_away_from_section_header() {
