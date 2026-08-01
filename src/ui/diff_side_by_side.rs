@@ -1010,6 +1010,10 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
     let diff = Paragraph::new(visible_lines).style(styles::panel_style(&app.theme));
     frame.render_widget(diff, inner);
 
+    // Extend file-section header rules before applying interactive overlays so
+    // cursor-line and visual-selection backgrounds cover the full rule.
+    crate::ui::diff_view::paint_file_header_fill(frame, &overlay_ctx);
+
     paint_cursor_line_highlight(
         frame,
         inner,
@@ -1022,9 +1026,6 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
     if let Some(sel) = app.visual_selection {
         paint_visual_selection_overlay(frame, inner, app, sel, &app.theme);
     }
-
-    // File-section header rules extended to the full viewport width.
-    crate::ui::diff_view::paint_file_header_fill(frame, &overlay_ctx);
 
     // Comment-box overlays painted last so the box + bar always win on their
     // single cells.
@@ -2017,7 +2018,9 @@ mod remote_comments_side_by_side_snapshot_tests {
     //! Render-snapshot tests for inline remote review threads in the
     //! side-by-side diff view. Confirms the badge appears at least once
     //! when a thread is active and is hidden under `:comments hide`.
-    use crate::app::{App, DiffSource, DiffViewMode, InputMode, PullRequestDiffSource};
+    use crate::app::{
+        AnnotatedLine, App, DiffSource, DiffViewMode, InputMode, PullRequestDiffSource,
+    };
     use crate::error::Result as TuicrResult;
     use crate::error::TuicrError;
     use crate::forge::remote_comments::{
@@ -2205,6 +2208,30 @@ mod remote_comments_side_by_side_snapshot_tests {
             .join("\n")
     }
 
+    #[test]
+    fn should_extend_cursor_highlight_across_file_header_rule() {
+        let mut app = make_pr_app();
+        app.cursor_line_highlight = true;
+        app.diff_state.cursor_line = app
+            .line_annotations
+            .iter()
+            .position(|annotation| matches!(annotation, AnnotatedLine::FileHeader { .. }))
+            .expect("missing file header");
+        let expected_bg = app.theme.cursor_line_bg;
+
+        let buffer = draw(&mut app);
+        let header_y = (0..buffer.area.height)
+            .find(|&y| {
+                (0..buffer.area.width)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains("═══ ▾ src/lib.rs")
+            })
+            .expect("rendered file header");
+        let rightmost_inner_x = buffer.area.width - 2;
+
+        assert_eq!(buffer[(rightmost_inner_x, header_y)].bg, expected_bg);
+    }
     #[test]
     fn should_render_remote_comment_inline_in_side_by_side_diff() {
         // given

@@ -1238,6 +1238,10 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
     let diff = Paragraph::new(visible_lines).style(Style::default().fg(app.theme.fg_primary));
     frame.render_widget(diff, inner);
 
+    // Extend file-section header rules before applying interactive overlays so
+    // cursor-line and visual-selection backgrounds cover the full rule.
+    crate::ui::diff_view::paint_file_header_fill(frame, &overlay_ctx);
+
     // Cursor-line bg has to land after the paragraph: spans on +/- lines carry
     // explicit diff_add_bg/diff_del_bg that would mask a pre-paint over the code.
     paint_cursor_line_highlight(
@@ -1251,9 +1255,6 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
     if let Some(sel) = app.visual_selection {
         paint_visual_selection_overlay(frame, inner, app, sel, &app.theme);
     }
-
-    // File-section header rules extended to the full viewport width.
-    crate::ui::diff_view::paint_file_header_fill(frame, &overlay_ctx);
 
     // Comment-box overlays painted last so the box + bar always win on their
     // single cells regardless of cursor-line / selection underlays.
