@@ -481,14 +481,14 @@ pub(super) fn render_side_by_side_diff(frame: &mut Frame, app: &mut App, area: R
         // side pays for only the file-state lookup it actually needs.
         if !app.is_single_file_view {
             let indicator = cursor_indicator_spaced(line_idx, ctx.current_line_idx);
-            let header_text = crate::ui::diff_view::file_header_prefix_text(app, file);
+            let header_text = crate::ui::diff_view::file_header_text(
+                app,
+                file_idx,
+                inner.width.saturating_sub(2) as usize,
+            );
             lines.push(Line::from(vec![
                 Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
                 Span::styled(header_text, styles::file_header_style(&app.theme)),
-                Span::styled(
-                    crate::ui::diff_view::HEADER_RULE,
-                    styles::file_header_style(&app.theme),
-                ),
             ]));
             line_idx += 1;
 
@@ -2281,7 +2281,7 @@ mod remote_comments_side_by_side_snapshot_tests {
         let buffer = draw(&mut app);
         let content_area = app.diff_inner_area.expect("diff content area");
         let sticky_y = content_area.y - 1;
-        let sticky_text = (0..buffer.area.width)
+        let sticky_text = (content_area.x..content_area.x + content_area.width)
             .map(|x| buffer[(x, sticky_y)].symbol())
             .collect::<String>();
 
@@ -2290,6 +2290,7 @@ mod remote_comments_side_by_side_snapshot_tests {
             "expected sticky header in:\n{}",
             body_text(&buffer)
         );
+        assert!(sticky_text.ends_with(" 1/1 ═══"), "{sticky_text}");
         assert_eq!(app.diff_annotation_at_screen_row(sticky_y), None);
         assert_eq!(
             app.diff_annotation_at_screen_row(content_area.y),

@@ -243,10 +243,15 @@ fn full_row_text(app: &App, annotation: &AnnotatedLine) -> String {
         }
 
         AnnotatedLine::FileHeader { file_idx } => match app.diff_files.get(*file_idx) {
-            Some(file) => format!(
-                "{indicator_spaced}{}{}",
-                diff_view::file_header_prefix_text(app, file),
-                diff_view::HEADER_RULE
+            Some(_) => format!(
+                "{indicator_spaced}{}",
+                diff_view::file_header_text(
+                    app,
+                    *file_idx,
+                    app.diff_state
+                        .viewport_width
+                        .saturating_sub(indicator_spaced.len()),
+                )
             ),
             None => indicator_spaced.to_string(),
         },

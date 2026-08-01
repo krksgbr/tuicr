@@ -13,7 +13,8 @@
 
 ## What it does
 
-- GitHub-style continuous diff in the terminal. Scroll through every changed file in one stream while the current file header stays pinned for context.
+- GitHub-style continuous diff in the terminal. Scroll through every changed file in one stream
+  while the current file header stays pinned with a right-aligned file position for context.
 - PR-style comments at the line, range, file, and review level. 
 - Review tracking at file or hunk granularity, persisted across sessions.
 - Three export targets: push a real review to GitHub, GitLab, or Bitbucket, copy structured

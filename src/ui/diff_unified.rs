@@ -277,14 +277,14 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
             // view: the status bar and file list already name the file, and
             // the wide bar of `═` characters confuses horizontal scrolling.
             let indicator = cursor_indicator_spaced(line_idx, current_line_idx);
-            let header_text = crate::ui::diff_view::file_header_prefix_text(app, file);
+            let header_text = crate::ui::diff_view::file_header_text(
+                app,
+                file_idx,
+                inner.width.saturating_sub(2) as usize,
+            );
             lines.push(Line::from(vec![
                 Span::styled(indicator, styles::current_line_indicator_style(&app.theme)),
                 Span::styled(header_text, styles::file_header_style(&app.theme)),
-                Span::styled(
-                    crate::ui::diff_view::HEADER_RULE,
-                    styles::file_header_style(&app.theme),
-                ),
             ]));
             line_idx += 1;
 
@@ -1813,6 +1813,40 @@ mod remote_comments_snapshot_tests {
     }
 
     #[test]
+    fn should_right_align_file_positions_and_truncate_long_paths_first() {
+        let long_path = format!("deep/{}/second.rs", "nested/".repeat(20));
+        let mut app = make_revision_app(vec![
+            header_only_diff_file_at("first.rs"),
+            header_only_diff_file_at(&long_path),
+        ]);
+
+        let buffer = draw_unified_diff(&mut app);
+        let rightmost_inner_x = buffer.area.width - 2;
+        let header_rows = (0..buffer.area.height)
+            .filter_map(|y| {
+                let row = (1..=rightmost_inner_x)
+                    .map(|x| buffer[(x, y)].symbol())
+                    .collect::<String>();
+                row.contains("[M]").then_some(row)
+            })
+            .collect::<Vec<_>>();
+
+        assert_eq!(header_rows.len(), 2, "{}", body_text(&buffer));
+        assert!(header_rows[0].ends_with(" 1/2 ═══"), "{}", header_rows[0]);
+        assert!(header_rows[1].ends_with(" 2/2 ═══"), "{}", header_rows[1]);
+        assert!(
+            header_rows[1].contains("second.rs [M]"),
+            "{}",
+            header_rows[1]
+        );
+        assert!(
+            !header_rows[1].contains("deep/nested"),
+            "{}",
+            header_rows[1]
+        );
+    }
+
+    #[test]
     fn should_pin_current_file_header_above_unified_content() {
         let mut app = make_pr_app();
         let body_idx = app
@@ -1826,7 +1860,7 @@ mod remote_comments_snapshot_tests {
         let buffer = draw_unified_diff(&mut app);
         let content_area = app.diff_inner_area.expect("diff content area");
         let sticky_y = content_area.y - 1;
-        let sticky_text = (0..buffer.area.width)
+        let sticky_text = (content_area.x..content_area.x + content_area.width)
             .map(|x| buffer[(x, sticky_y)].symbol())
             .collect::<String>();
 
@@ -1835,6 +1869,7 @@ mod remote_comments_snapshot_tests {
             "expected sticky header in:\n{}",
             body_text(&buffer)
         );
+        assert!(sticky_text.ends_with(" 1/1 ═══"), "{sticky_text}");
         assert_eq!(app.diff_annotation_at_screen_row(sticky_y), None);
         assert_eq!(
             app.diff_annotation_at_screen_row(content_area.y),

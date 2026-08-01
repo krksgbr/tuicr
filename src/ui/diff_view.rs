@@ -15,10 +15,11 @@ use crate::ui::comment_panel;
 use crate::ui::diff_side_by_side::render_side_by_side_diff;
 use crate::ui::diff_unified::render_unified_diff;
 use crate::ui::styles;
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// Static header rule used for file/section headers; avoids `"═".repeat(40)` per frame.
 pub(super) const HEADER_RULE: &str = "════════════════════════════════════════";
+const FILE_HEADER_END_RULE: &str = "═══";
 
 /// Shared text before `HEADER_RULE` for the synthetic review-comments banner.
 pub(super) const REVIEW_COMMENTS_HEADER_PREFIX: &str = "═══ Review Comments ";
@@ -28,11 +29,17 @@ pub(super) const REVIEW_COMMENTS_HEADER_PREFIX: &str = "═══ Review Comment
 /// measured height cannot drift apart.
 pub(super) const REVIEWED_BANNER_TEXT: &str = "  Marked reviewed -- r to re-open";
 
-/// Text portion of a per-file section header, without the trailing
-/// `HEADER_RULE`. Callers concatenate `HEADER_RULE` themselves so the rule
-/// can be styled as a separate span (both renderers) or absorbed into a
-/// single width computation (`row_height`).
-pub(super) fn file_header_prefix_text(app: &App, file: &DiffFile) -> String {
+/// Build a per-file section header body that exactly fits `available_width`
+/// terminal cells. The file position and final rule stay anchored to the right;
+/// long paths lose leading segments before any of that chrome is displaced.
+pub(super) fn file_header_text(app: &App, file_idx: usize, available_width: usize) -> String {
+    if available_width == 0 {
+        return String::new();
+    }
+
+    let Some(file) = app.diff_files.get(file_idx) else {
+        return "═".repeat(available_width);
+    };
     let path = file.display_path();
     let fold_mark = if app.is_file_collapsed(file) {
         "▸"
@@ -44,15 +51,45 @@ pub(super) fn file_header_prefix_text(app: &App, file: &DiffFile) -> String {
     } else {
         ""
     };
-    if file.is_commit_message || app.is_pristine_mode {
-        format!("═══ {fold_mark} {review_mark}{} ", path.display())
+    let before_path = format!("═══ {fold_mark} {review_mark}");
+    let after_path = if file.is_commit_message || app.is_pristine_mode {
+        String::new()
     } else {
-        format!(
-            "═══ {fold_mark} {review_mark}{} [{}] ",
-            path.display(),
-            file.status.as_char()
-        )
+        format!(" [{}]", file.status.as_char())
+    };
+    let position_suffix = format!(
+        " {}/{} {FILE_HEADER_END_RULE}",
+        file_idx + 1,
+        app.diff_files.len()
+    );
+    let suffix_width = position_suffix.width();
+    if suffix_width >= available_width {
+        return position_suffix
+            .chars()
+            .rev()
+            .take(available_width)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
     }
+
+    let left_budget = available_width - suffix_width;
+    let fixed_left_width = before_path.width() + after_path.width();
+    let path_budget = left_budget.saturating_sub(fixed_left_width);
+    let display_path = truncate_path_smart(&path.display().to_string(), path_budget);
+    let mut left = format!("{before_path}{display_path}{after_path}");
+    if left.width() > left_budget {
+        left = truncate_display_width(&left, left_budget);
+    }
+    let fill_width = left_budget.saturating_sub(left.width());
+    let fill = match fill_width {
+        0 => String::new(),
+        1 => "═".to_string(),
+        width => format!(" {}", "═".repeat(width - 1)),
+    };
+
+    format!("{left}{fill}{position_suffix}")
 }
 
 #[derive(Clone)]
@@ -302,32 +339,54 @@ pub(super) fn diff_title(app: &App, area_width: u16) -> String {
 /// back to suffix-truncating the basename only when the basename alone is
 /// wider than `max_width`.
 pub(super) fn truncate_path_smart(path: &str, max_width: usize) -> String {
-    if path.chars().count() <= max_width {
+    if path.width() <= max_width {
         return path.to_string();
     }
+    if max_width == 0 {
+        return String::new();
+    }
+
     let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
     if segments.is_empty() {
-        return path.to_string();
+        return truncate_display_width(path, max_width);
     }
 
     for n in (1..segments.len()).rev() {
         let tail = segments[segments.len() - n..].join("/");
         let candidate = format!("\u{2026}/{tail}");
-        if candidate.chars().count() <= max_width {
+        if candidate.width() <= max_width {
             return candidate;
         }
     }
 
-    let basename = *segments.last().unwrap();
-    let basename_w = basename.chars().count();
-    if basename_w <= max_width {
+    let basename = *segments.last().expect("non-empty path segments");
+    if basename.width() <= max_width {
         return basename.to_string();
     }
-    // Basename alone is too wide: keep the leading chars + `…`.
-    let kept = max_width.saturating_sub(1);
-    let mut s: String = basename.chars().take(kept).collect();
-    s.push('\u{2026}');
-    s
+    truncate_display_width(basename, max_width)
+}
+
+fn truncate_display_width(text: &str, max_width: usize) -> String {
+    if text.width() <= max_width {
+        return text.to_string();
+    }
+    if max_width == 0 {
+        return String::new();
+    }
+
+    let content_width = max_width.saturating_sub(1);
+    let mut used = 0;
+    let mut truncated = String::new();
+    for character in text.chars() {
+        let width = character.width().unwrap_or(0);
+        if used + width > content_width {
+            break;
+        }
+        truncated.push(character);
+        used += width;
+    }
+    truncated.push('\u{2026}');
+    truncated
 }
 
 /// Build a right-aligned title showing diff stats for the current scope.
@@ -1179,13 +1238,20 @@ fn is_file_header_line(line: &Line) -> bool {
         .unwrap_or(false)
 }
 
+fn is_positioned_file_header_line(line: &Line) -> bool {
+    line.spans.get(1).is_some_and(|span| {
+        span.content.starts_with("═══ ") && span.content.ends_with(FILE_HEADER_END_RULE)
+    })
+}
+
 fn visual_rows_for_line(row_heights: &[usize], idx: usize) -> usize {
     row_heights.get(idx).copied().unwrap_or(1)
 }
 
-/// Apply horizontal scroll to a line while preserving the first span (cursor indicator)
+/// Apply horizontal scroll while preserving the cursor indicator. Numbered
+/// file-header chrome stays anchored so its position count never drifts away.
 pub(super) fn apply_horizontal_scroll(line: Line, scroll_x: usize) -> Line {
-    if scroll_x == 0 || line.spans.is_empty() {
+    if scroll_x == 0 || line.spans.is_empty() || is_positioned_file_header_line(&line) {
         return line;
     }
 
@@ -1362,5 +1428,15 @@ mod tests {
 
         assert!(sticky_file_header(&lines, 0, inner, true).is_none());
         assert!(sticky_file_header(&lines, 1, inner, false).is_none());
+    }
+
+    #[test]
+    fn should_keep_file_header_fixed_during_horizontal_scroll() {
+        let line = Line::from(vec![
+            Span::raw("  "),
+            Span::raw("═══ ▾ src/lib.rs [M] ═════ 1/1 ═══"),
+        ]);
+
+        assert_eq!(apply_horizontal_scroll(line.clone(), 12), line);
     }
 }
