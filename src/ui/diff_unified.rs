@@ -40,8 +40,15 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
     let comment_width = inner.width.saturating_sub(1) as usize;
     frame.render_widget(block, area);
 
-    // Update viewport height for scroll calculations
-    app.diff_state.viewport_height = inner.height as usize;
+    // Multi-file mode may pin a file header above the scrollable content.
+    // Reserve that row in navigation math even before the first header sticks
+    // so crossing the threshold cannot hide the cursor for one frame.
+    let navigation_height = if !app.is_single_file_view && inner.height > 1 {
+        inner.height - 1
+    } else {
+        inner.height
+    };
+    app.diff_state.viewport_height = navigation_height as usize;
     app.diff_inner_area = Some(inner);
 
     // Reset comment input annotation offset (will be set if a comment input box is rendered)
@@ -1135,14 +1142,31 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
         &mut app.diff_state.scroll_offset,
         comment_input_box_range,
         comment_cursor_logical_line,
-        inner.height as usize,
+        navigation_height as usize,
         lines.len(),
     );
 
+    let sticky_header = crate::ui::diff_view::sticky_file_header(
+        &lines,
+        app.diff_state.scroll_offset,
+        inner,
+        !app.is_single_file_view,
+    );
+    let content_inner = sticky_header
+        .as_ref()
+        .map_or(inner, |header| header.content_area);
+    let content_scroll_offset = sticky_header
+        .as_ref()
+        .map_or(app.diff_state.scroll_offset, |header| {
+            header.content_scroll_offset
+        });
+    app.diff_state.viewport_height = content_inner.height as usize;
+    app.diff_inner_area = Some(content_inner);
+
     let visible_lines_unscrolled: Vec<Line> = lines
         .into_iter()
-        .skip(app.diff_state.scroll_offset)
-        .take(inner.height as usize)
+        .skip(content_scroll_offset)
+        .take(content_inner.height as usize)
         .collect();
 
     // Calculate the width of each line for max_content_width and visible line count
@@ -1158,12 +1182,12 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
 
     let max_content_width = line_widths.iter().copied().max().unwrap_or(0);
 
-    app.sync_viewport_width(inner.width as usize);
+    app.sync_viewport_width(content_inner.width as usize);
     app.diff_state.max_content_width = max_content_width;
 
-    let scroll_offset = app.diff_state.scroll_offset;
+    let scroll_offset = content_scroll_offset;
     let wrap = app.diff_state.wrap_lines;
-    let viewport_width = inner.width as usize;
+    let viewport_width = content_inner.width as usize;
     let visible_lines_unscrolled_for_bg = visible_lines_unscrolled.clone();
     // Single pass: wrap each logical line once, producing both the visual
     // rows to render and the per-line height used by every row-mapping
@@ -1185,7 +1209,7 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
         &mut app.diff_row_to_annotation,
         &row_heights,
         viewport_width,
-        inner.height as usize,
+        content_inner.height as usize,
         wrap,
         scroll_offset,
     );
@@ -1210,21 +1234,21 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
     // Paint per-visual-row add/del backgrounds across full row width.
     paint_unified_diff_rows_with(
         frame,
-        inner,
+        content_inner,
         &visible_lines_unscrolled_for_bg,
         &row_heights,
         |_idx, line| unified_line_bg_style(line, &app.theme),
     );
 
     let overlay_ctx = crate::ui::diff_view::DiffOverlayPaint {
-        inner,
+        inner: content_inner,
         visible_lines_unscrolled: &visible_lines_unscrolled_for_bg,
         line_widths: &line_widths,
         row_heights: &row_heights,
         wrap_lines: app.diff_state.wrap_lines,
-        viewport_width: inner.width as usize,
+        viewport_width: content_inner.width as usize,
         scroll_x,
-        scroll_offset: app.diff_state.scroll_offset,
+        scroll_offset,
         theme: &app.theme,
         comment_bars: &comment_bars,
     };
@@ -1236,7 +1260,15 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
 
     // Keep paragraph bg unset so pre-painted per-row diff backgrounds remain visible.
     let diff = Paragraph::new(visible_lines).style(Style::default().fg(app.theme.fg_primary));
-    frame.render_widget(diff, inner);
+    frame.render_widget(diff, content_inner);
+    if let Some(header) = &sticky_header {
+        crate::ui::diff_view::render_sticky_file_header(
+            frame,
+            header,
+            &app.theme,
+            app.cursor_line_highlight,
+        );
+    }
 
     // Extend file-section header rules before applying interactive overlays so
     // cursor-line and visual-selection backgrounds cover the full rule.
@@ -1246,14 +1278,15 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
     // explicit diff_add_bg/diff_del_bg that would mask a pre-paint over the code.
     paint_cursor_line_highlight(
         frame,
-        inner,
+        content_inner,
         &visible_lines_unscrolled_for_bg,
         &row_heights,
+        content_scroll_offset,
         app,
     );
 
     if let Some(sel) = app.visual_selection {
-        paint_visual_selection_overlay(frame, inner, app, sel, &app.theme);
+        paint_visual_selection_overlay(frame, content_inner, app, sel, &app.theme);
     }
 
     // Comment-box overlays painted last so the box + bar always win on their
@@ -1263,7 +1296,7 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
 
     // Calculate screen position for comment cursor if in Comment mode
     if let Some(cursor_logical_line) = comment_cursor_logical_line {
-        let scroll_offset = app.diff_state.scroll_offset;
+        let scroll_offset = content_scroll_offset;
         // Use visible_line_count which accounts for line wrapping
         let visible_lines_count = app.diff_state.visible_line_count.max(1);
 
@@ -1276,7 +1309,7 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
 
             // Calculate visual row by summing wrapped line heights
             let mut visual_row: u16 = 0;
-            let viewport_width = inner.width as usize;
+            let viewport_width = content_inner.width as usize;
 
             if app.diff_state.wrap_lines && viewport_width > 0 {
                 // Sum the word-wrap-accurate heights of the lines before the
@@ -1289,8 +1322,8 @@ pub(super) fn render_unified_diff(frame: &mut Frame, app: &mut App, area: Rect) 
             }
 
             // Account for diff area position (inner starts at diff block's inner area)
-            let screen_col = inner.x + comment_cursor_column;
-            let screen_row_abs = inner.y + visual_row;
+            let screen_col = content_inner.x + comment_cursor_column;
+            let screen_row_abs = content_inner.y + visual_row;
 
             app.comment_cursor_screen_pos = Some((screen_col, screen_row_abs));
         }
@@ -1422,7 +1455,7 @@ mod remote_comments_snapshot_tests {
     //! Render-snapshot tests for inline remote review threads in the
     //! unified diff. We drive `ui::render` against `TestBackend` and check
     //! for the provider badge text on the expected row.
-    use crate::app::{App, DiffSource, InputMode, PullRequestDiffSource};
+    use crate::app::{AnnotatedLine, App, DiffSource, InputMode, PullRequestDiffSource};
     use crate::error::Result as TuicrResult;
     use crate::error::TuicrError;
     use crate::forge::remote_comments::{
@@ -1777,6 +1810,57 @@ mod remote_comments_snapshot_tests {
             body.contains("═══ ▾ README.md [M] "),
             "expected full README.md file header in:\n{body}"
         );
+    }
+
+    #[test]
+    fn should_pin_current_file_header_above_unified_content() {
+        let mut app = make_pr_app();
+        let body_idx = app
+            .line_annotations
+            .iter()
+            .position(|annotation| matches!(annotation, AnnotatedLine::DiffLine { .. }))
+            .expect("diff line");
+        app.diff_state.scroll_offset = body_idx;
+        app.diff_state.cursor_line = body_idx;
+
+        let buffer = draw_unified_diff(&mut app);
+        let content_area = app.diff_inner_area.expect("diff content area");
+        let sticky_y = content_area.y - 1;
+        let sticky_text = (0..buffer.area.width)
+            .map(|x| buffer[(x, sticky_y)].symbol())
+            .collect::<String>();
+
+        assert!(
+            sticky_text.contains("═══ ▾ src/lib.rs [M]"),
+            "expected sticky header in:\n{}",
+            body_text(&buffer)
+        );
+        assert_eq!(app.diff_annotation_at_screen_row(sticky_y), None);
+        assert_eq!(
+            app.diff_annotation_at_screen_row(content_area.y),
+            Some(body_idx)
+        );
+    }
+
+    #[test]
+    fn should_render_real_header_once_when_it_becomes_sticky() {
+        let mut app = make_pr_app();
+        let header_idx = app
+            .line_annotations
+            .iter()
+            .position(|annotation| matches!(annotation, AnnotatedLine::FileHeader { .. }))
+            .expect("file header");
+        app.diff_state.scroll_offset = header_idx;
+        app.diff_state.cursor_line = header_idx;
+
+        let buffer = draw_unified_diff(&mut app);
+        let body = body_text(&buffer);
+        let content_area = app.diff_inner_area.expect("diff content area");
+        let sticky_y = content_area.y - 1;
+        let rightmost_x = content_area.x + content_area.width - 1;
+
+        assert_eq!(body.matches("src/lib.rs [M]").count(), 1, "{body}");
+        assert_eq!(buffer[(rightmost_x, sticky_y)].bg, app.theme.cursor_line_bg);
     }
 
     #[test]

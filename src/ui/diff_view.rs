@@ -3,6 +3,7 @@ use ratatui::{
     layout::Rect,
     style::Style,
     text::{Line, Span},
+    widgets::Paragraph,
 };
 
 use crate::app::{
@@ -51,6 +52,93 @@ pub(super) fn file_header_prefix_text(app: &App, file: &DiffFile) -> String {
             path.display(),
             file.status.as_char()
         )
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct StickyFileHeader<'a> {
+    pub line: Line<'a>,
+    pub area: Rect,
+    pub content_area: Rect,
+    pub content_scroll_offset: usize,
+}
+
+pub(super) fn sticky_file_header<'a>(
+    lines: &[Line<'a>],
+    scroll_offset: usize,
+    inner: Rect,
+    enabled: bool,
+) -> Option<StickyFileHeader<'a>> {
+    if !enabled || inner.height < 2 || lines.is_empty() {
+        return None;
+    }
+
+    let visible_top = scroll_offset.min(lines.len().saturating_sub(1));
+    let header_idx = (0..=visible_top)
+        .rev()
+        .find(|&idx| is_file_header_line(&lines[idx]))?;
+    let content_scroll_offset = scroll_offset + usize::from(header_idx == scroll_offset);
+
+    Some(StickyFileHeader {
+        line: lines[header_idx].clone(),
+        area: Rect::new(inner.x, inner.y, inner.width, 1),
+        content_area: Rect::new(
+            inner.x,
+            inner.y.saturating_add(1),
+            inner.width,
+            inner.height.saturating_sub(1),
+        ),
+        content_scroll_offset,
+    })
+}
+
+pub(super) fn render_sticky_file_header(
+    frame: &mut Frame,
+    header: &StickyFileHeader<'_>,
+    theme: &Theme,
+    cursor_line_highlight: bool,
+) {
+    frame.render_widget(
+        Paragraph::new(header.line.clone()).style(styles::panel_style(theme)),
+        header.area,
+    );
+
+    if header.area.width == 0 {
+        return;
+    }
+
+    let line_width = header
+        .line
+        .spans
+        .iter()
+        .map(|span| span.content.width())
+        .sum::<usize>();
+    let header_fg = header
+        .line
+        .spans
+        .iter()
+        .find(|span| span.content.starts_with('═'))
+        .and_then(|span| span.style.fg)
+        .unwrap_or(theme.fg_primary);
+    let right_x = header.area.x + header.area.width - 1;
+    let mut x = header.area.x + line_width.min(header.area.width as usize) as u16;
+    while x <= right_x {
+        let cell = &mut frame.buffer_mut()[(x, header.area.y)];
+        cell.set_char('═');
+        cell.set_fg(header_fg);
+        cell.set_bg(theme.panel_bg);
+        x += 1;
+    }
+
+    let cursor_on_header = header
+        .line
+        .spans
+        .first()
+        .is_some_and(|span| span.content.as_ref() == "▶ ");
+    if cursor_line_highlight && cursor_on_header {
+        frame
+            .buffer_mut()
+            .set_style(header.area, Style::default().bg(theme.cursor_line_bg));
     }
 }
 
@@ -550,12 +638,16 @@ fn paint_annotation_group(
     }
 }
 
-pub(super) fn is_line_highlighted(app: &App, viewport_idx: usize) -> bool {
+pub(super) fn is_line_highlighted(
+    app: &App,
+    viewport_idx: usize,
+    content_scroll_offset: usize,
+) -> bool {
     if !app.cursor_line_highlight {
         return false;
     }
 
-    let abs_idx = viewport_idx + app.diff_state.scroll_offset;
+    let abs_idx = viewport_idx + content_scroll_offset;
 
     // Cursor line
     if abs_idx == app.diff_state.cursor_line {
@@ -646,6 +738,7 @@ pub(super) fn paint_cursor_line_highlight(
     inner: Rect,
     visible_lines_unscrolled: &[Line],
     row_heights: &[usize],
+    content_scroll_offset: usize,
     app: &App,
 ) {
     if !app.cursor_line_highlight {
@@ -660,7 +753,10 @@ pub(super) fn paint_cursor_line_highlight(
         inner,
         visible_lines_unscrolled,
         row_heights,
-        |idx, _line| is_line_highlighted(app, idx).then_some(cursor_style),
+        |idx, _line| {
+            is_line_highlighted(app, idx, content_scroll_offset)
+                .then_some(cursor_style)
+        },
         |row_rect, row_style| match preserve_bg {
             None => buf.set_style(row_rect, row_style),
             Some(keep) => {
@@ -1215,5 +1311,56 @@ mod tests {
         scroll_comment_input_into_view(&mut scroll, Some((8, 10)), Some(9), 10, 100);
         // then: scroll so box_end (10) is visible => scroll = 10 - 10 + 1 = 1
         assert_eq!(scroll, 1);
+    }
+
+    fn test_file_header(path: &str) -> Line<'static> {
+        Line::from(vec![
+            Span::raw("  "),
+            Span::raw(format!("═══ ▾ {path} [M] ")),
+            Span::raw(HEADER_RULE),
+        ])
+    }
+
+    #[test]
+    fn should_pin_latest_file_header_above_scrolled_content() {
+        let lines = vec![
+            test_file_header("first.rs"),
+            Line::raw("first body"),
+            test_file_header("second.rs"),
+            Line::raw("second body"),
+        ];
+        let inner = Rect::new(4, 7, 80, 10);
+
+        let header = sticky_file_header(&lines, 1, inner, true).expect("sticky header");
+
+        assert!(header.line.to_string().contains("first.rs"));
+        assert_eq!(header.area, Rect::new(4, 7, 80, 1));
+        assert_eq!(header.content_area, Rect::new(4, 8, 80, 9));
+        assert_eq!(header.content_scroll_offset, 1);
+    }
+
+    #[test]
+    fn should_replace_sticky_header_when_next_file_reaches_top() {
+        let lines = vec![
+            test_file_header("first.rs"),
+            Line::raw("first body"),
+            test_file_header("second.rs"),
+            Line::raw("second body"),
+        ];
+
+        let header =
+            sticky_file_header(&lines, 2, Rect::new(0, 0, 80, 10), true).expect("sticky header");
+
+        assert!(header.line.to_string().contains("second.rs"));
+        assert_eq!(header.content_scroll_offset, 3);
+    }
+
+    #[test]
+    fn should_not_pin_header_before_first_file_or_in_single_file_view() {
+        let lines = vec![Line::raw("review summary"), test_file_header("first.rs")];
+        let inner = Rect::new(0, 0, 80, 10);
+
+        assert!(sticky_file_header(&lines, 0, inner, true).is_none());
+        assert!(sticky_file_header(&lines, 1, inner, false).is_none());
     }
 }
