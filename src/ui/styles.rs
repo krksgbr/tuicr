@@ -28,7 +28,7 @@ pub fn expanded_context_style(theme: &Theme) -> Style {
 
 pub fn diff_hunk_header_style(theme: &Theme) -> Style {
     Style::default()
-        .fg(theme.fg_dim)
+        .fg(theme.diff_hunk_header)
         .bg(theme.section_highlight_bg())
 }
 
