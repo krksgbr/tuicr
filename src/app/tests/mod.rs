@@ -9,6 +9,7 @@ mod diff_watch_tests;
 mod expand_gap_tests;
 mod file_filter_tests;
 mod find_source_line_tests;
+mod goto_command_tests;
 mod persistence_merge_tests;
 mod pr_info_tests;
 mod scroll_behavior_tests;

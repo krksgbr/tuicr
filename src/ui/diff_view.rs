@@ -812,10 +812,7 @@ pub(super) fn paint_cursor_line_highlight(
         inner,
         visible_lines_unscrolled,
         row_heights,
-        |idx, _line| {
-            is_line_highlighted(app, idx, content_scroll_offset)
-                .then_some(cursor_style)
-        },
+        |idx, _line| is_line_highlighted(app, idx, content_scroll_offset).then_some(cursor_style),
         |row_rect, row_style| match preserve_bg {
             None => buf.set_style(row_rect, row_style),
             Some(keep) => {

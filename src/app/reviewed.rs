@@ -342,15 +342,6 @@ impl App {
         }
     }
 
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/left_reviewed.rs
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/left_reviewed.rs
-    /// Files currently shown. Excludes anything hidden by the file-tree
-    /// include/exclude filters so the header and tree title describe what is
-    /// actually on screen.
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/base_reviewed.rs
-=======
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/base_reviewed.rs
-=======
     /// Toggle the explicit visibility override for the file or hunk header at
     /// the cursor. Review state is intentionally left untouched.
     pub fn toggle_section_visibility_at_cursor(&mut self) {
@@ -409,7 +400,6 @@ impl App {
         }
     }
 
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-4oRSgt/right_reviewed.rs
     /// Whether a file's diff body is hidden, leaving only its header row.
     ///
     /// Explicit session-local visibility wins over the default reviewed-file
@@ -426,8 +416,9 @@ impl App {
             .copied()
             .unwrap_or_else(|| self.session.is_file_reviewed(path))
     }
-
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-W2Ql1c/right_reviewed.rs
+    /// Files currently shown. Excludes anything hidden by the file-tree
+    /// include/exclude filters so the header and tree title describe what is
+    /// actually on screen.
     pub fn file_count(&self) -> usize {
         if !self.file_filter_active() {
             return self.diff_files.len();

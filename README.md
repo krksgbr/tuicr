@@ -278,6 +278,7 @@ A first-session cheatsheet. Press `?` inside tuicr for the full reference.
 | `y` | Copy review to clipboard |
 | `:edit` | Open focused file in `$EDITOR` |
 | `:copy-url` | Copy the open PR URL (PR mode) |
+| `:goto path:N` | Jump to exact new-side line `N` in a displayed repo-relative file |
 | `:submit` | Push review to GitHub, GitLab, or Bitbucket |
 | `Tab` in `:` prompt | Complete or cycle commands |
 | `?` | Toggle full help |

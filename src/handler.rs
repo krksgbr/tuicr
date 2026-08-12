@@ -1,3 +1,8 @@
+use std::{
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
+
 use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Position;
 
@@ -38,6 +43,7 @@ const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec::new(&["messages"], CommandKind::MessageDetails),
     CommandSpec::new(&["version"], CommandKind::Version),
     CommandSpec::new(&["update"], CommandKind::Update),
+    CommandSpec::new(&["goto"], CommandKind::Goto),
     CommandSpec::new(&["set wrap"], CommandKind::SetWrap),
     CommandSpec::new(&["set wrap!"], CommandKind::ToggleWrap),
     CommandSpec::new(&["wrap"], CommandKind::ToggleWrap),
@@ -127,6 +133,7 @@ enum CommandKind {
     MessageDetails,
     Version,
     Update,
+    Goto,
     SetWrap,
     ToggleWrap,
     SetRelativeLineNumbers(bool),
@@ -589,7 +596,17 @@ pub fn handle_command_action(app: &mut App, action: Action) {
         Action::SubmitInput => {
             app.command_completion = None;
             let cmd = app.command_buffer.trim().to_string();
-            let after_dispatch = if let Some(spec) = command_spec_for(&cmd) {
+            let after_dispatch = if cmd == "goto" {
+                dispatch_command(app, CommandKind::Goto)
+            } else if let Some(args) = cmd.strip_prefix("goto")
+                && args.starts_with(char::is_whitespace)
+            {
+                match GotoTarget::parse(args) {
+                    Ok(target) => app.go_to_new_source_line_in_file(&target.path, target.line),
+                    Err(message) => app.set_error(message),
+                }
+                CommandAfterDispatch::ExitCommandMode
+            } else if let Some(spec) = command_spec_for(&cmd) {
                 dispatch_command(app, spec.kind)
             } else if let Some((lineno, side)) = parse_lineno_command(&cmd) {
                 app.go_to_source_line(lineno, side);
@@ -611,6 +628,54 @@ fn command_spec_for(cmd: &str) -> Option<&'static CommandSpec> {
     COMMAND_SPECS.iter().find(|spec| spec.names.contains(&cmd))
 }
 
+#[cfg(test)]
+mod relative_line_number_command_tests {
+    use super::{CommandKind, command_spec_for};
+
+    #[test]
+    fn parses_relative_line_number_commands() {
+        assert_eq!(
+            command_spec_for("set relativenumber").map(|spec| spec.kind),
+            Some(CommandKind::SetRelativeLineNumbers(true))
+        );
+        assert_eq!(
+            command_spec_for("set norelativenumber").map(|spec| spec.kind),
+            Some(CommandKind::SetRelativeLineNumbers(false))
+        );
+        assert_eq!(
+            command_spec_for("set relativenumber!").map(|spec| spec.kind),
+            Some(CommandKind::ToggleRelativeLineNumbers)
+        );
+    }
+}
+
+#[cfg(test)]
+mod goto_target_tests {
+    use std::path::PathBuf;
+
+    use super::GotoTarget;
+
+    #[test]
+    fn parses_the_final_colon_as_the_line_separator() {
+        let target =
+            GotoTarget::parse(" Sources/YttyCLI:main.swift:275").expect("valid goto target");
+
+        assert_eq!(target.path, PathBuf::from("Sources/YttyCLI:main.swift"));
+        assert_eq!(target.line.get(), 275);
+    }
+
+    #[test]
+    fn rejects_missing_or_non_positive_line_numbers() {
+        for args in [
+            " src/main.rs",
+            " src/main.rs:0",
+            " src/main.rs:nope",
+            " /tmp/main.rs:1",
+        ] {
+            assert!(GotoTarget::parse(args).is_err(), "{args}");
+        }
+    }
+}
 /// CommandCompleter computes command-buffer replacements without mutating App.
 struct CommandCompleter<'a> {
     /// Registry whose command names are exposed as completion candidates.
@@ -847,6 +912,10 @@ fn dispatch_command(app: &mut App, kind: CommandKind) -> CommandAfterDispatch {
             check_for_updates(app);
             CommandAfterDispatch::ExitCommandMode
         }
+        CommandKind::Goto => {
+            app.set_error("Usage: :goto <repo-relative-path>:<new-side-line>");
+            CommandAfterDispatch::ExitCommandMode
+        }
         CommandKind::SetWrap => {
             app.set_diff_wrap(true);
             CommandAfterDispatch::ExitCommandMode
@@ -1019,6 +1088,36 @@ fn complete_command(app: &mut App, direction: CompletionDirection) {
             app.command_buffer = buffer;
             app.command_completion = completion;
         }
+    }
+}
+
+/// Validated `:goto` input. The command dispatcher parses it once before
+/// handing the exact displayed path and positive new-side line to `App`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct GotoTarget {
+    path: PathBuf,
+    line: NonZeroU32,
+}
+
+impl GotoTarget {
+    fn parse(args: &str) -> Result<Self, String> {
+        let Some((path, line)) = args.trim().rsplit_once(':') else {
+            return Err("Usage: :goto <repo-relative-path>:<new-side-line>".to_string());
+        };
+        if path.is_empty() {
+            return Err(":goto requires a repo-relative path".to_string());
+        }
+        if Path::new(path).is_absolute() {
+            return Err(":goto path must be repo-relative".to_string());
+        }
+
+        let line = line.parse::<NonZeroU32>().map_err(|_| {
+            ":goto line must be a positive integer (for example, :goto src/main.rs:42)".to_string()
+        })?;
+        Ok(Self {
+            path: PathBuf::from(path),
+            line,
+        })
     }
 }
 

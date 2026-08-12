@@ -168,32 +168,15 @@ impl App {
                     .push(AnnotatedLine::FileHeader { file_idx });
             }
 
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-ycRHV1/left_annotations.rs
-            // If reviewed, skip all content for this file. Single-file
-            // view ignores the reviewed-collapse since the user
-            // explicitly focused this file, and renders the body under a
-            // "Marked reviewed" banner instead — that banner is a rendered
-            // row, so it needs its own annotation slot to keep this stream
-            // index-parallel with the renderers.
-            if self.session.is_file_reviewed(path) {
-                if !self.is_single_file_view {
-                    continue;
-                }
-                self.line_annotations
-                    .push(AnnotatedLine::ReviewedBanner { file_idx });
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-ycRHV1/base_annotations.rs
-            // If reviewed, skip all content for this file. Single-file
-            // view ignores the reviewed-collapse since the user
-            // explicitly focused this file.
-            if self.session.is_file_reviewed(path) && !self.is_single_file_view {
-                continue;
-=======
             // If collapsed, skip all content for this file. Single-file
             // view ignores the collapse since the user explicitly focused
             // this file.
             if self.is_file_collapsed(file) && !self.is_single_file_view {
                 continue;
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-ycRHV1/right_annotations.rs
+            }
+            if self.session.is_file_reviewed(path) && self.is_single_file_view {
+                self.line_annotations
+                    .push(AnnotatedLine::ReviewedBanner { file_idx });
             }
 
             // File comments

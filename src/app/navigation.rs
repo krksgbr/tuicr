@@ -1,5 +1,25 @@
+use std::{
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
+
 use super::*;
 use crate::ui::row_height::annotation_row_height;
+
+struct GotoGapAttempt {
+    gap_id: GapId,
+    direction: ExpandDirection,
+    limit: Option<usize>,
+    previous_len: usize,
+    previously_present: bool,
+}
+
+struct GotoVisibility {
+    path: PathBuf,
+    file_override: Option<bool>,
+    hunk_map_existed: bool,
+    hunk_overrides: Vec<(String, Option<bool>)>,
+}
 
 impl App {
     pub fn cursor_down(&mut self, lines: usize) {
@@ -439,11 +459,289 @@ impl App {
         }
     }
 
+    /// Jump to an exact new-side source line in one uniquely displayed file.
+    /// Unlike current-file line jumps, this deliberately rejects nearest-line
+    /// fallback so automation cannot silently land on the wrong source line.
+    pub fn go_to_new_source_line_in_file(&mut self, path: &Path, line: NonZeroU32) {
+        let mut matching_files = self
+            .diff_files
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, file)| (file.display_path() == path).then_some(idx));
+        let Some(file_idx) = matching_files.next() else {
+            self.set_error(format!(
+                ":goto: no displayed file matches {}",
+                path.display()
+            ));
+            return;
+        };
+        let match_count = 1 + matching_files.count();
+        if match_count > 1 {
+            self.set_error(format!(
+                ":goto: {} matches {match_count} displayed files",
+                path.display()
+            ));
+            return;
+        }
+
+        let target_lineno = line.get();
+        let file = &self.diff_files[file_idx];
+        if file.status == FileStatus::Deleted {
+            self.set_error(format!(
+                ":goto: {} is deleted and has no new-side lines",
+                path.display()
+            ));
+            return;
+        }
+        let target_hunks: Vec<usize> = file
+            .hunks
+            .iter()
+            .enumerate()
+            .filter_map(|(hunk_idx, hunk)| {
+                hunk.lines
+                    .iter()
+                    .any(|line| line.new_lineno == Some(target_lineno))
+                    .then_some(hunk_idx)
+            })
+            .collect();
+        let target_gap = if target_hunks.is_empty() {
+            self.find_gap_containing_lineno(file_idx, target_lineno, LineSide::New)
+        } else {
+            None
+        };
+        if file.is_binary
+            || file.is_too_large
+            || file.is_commit_message
+            || (target_hunks.is_empty() && target_gap.is_none())
+        {
+            self.set_error(format!(
+                ":goto: {}:{target_lineno} is not reachable in the current diff",
+                path.display()
+            ));
+            return;
+        }
+
+        let hunk_keys = self.goto_hunk_keys_to_reveal(file_idx, &target_hunks, target_gap.as_ref());
+        let gap_attempt = target_gap
+            .as_ref()
+            .filter(|gap_id| !self.gap_has_new_source_line(gap_id, target_lineno))
+            .map(|gap_id| {
+                let (direction, limit) =
+                    self.expand_plan_to_reach(gap_id, target_lineno, LineSide::New);
+                let (previous_len, previously_present) = match direction {
+                    ExpandDirection::Down | ExpandDirection::Both => (
+                        self.expanded_top.get(gap_id).map_or(0, Vec::len),
+                        self.expanded_top.contains_key(gap_id),
+                    ),
+                    ExpandDirection::Up => (
+                        self.expanded_bottom.get(gap_id).map_or(0, Vec::len),
+                        self.expanded_bottom.contains_key(gap_id),
+                    ),
+                };
+                GotoGapAttempt {
+                    gap_id: (*gap_id).clone(),
+                    direction,
+                    limit,
+                    previous_len,
+                    previously_present,
+                }
+            });
+
+        if let Some(attempt) = gap_attempt.as_ref()
+            && let Err(error) =
+                self.expand_gap(attempt.gap_id.clone(), attempt.direction, attempt.limit)
+        {
+            self.restore_goto_gap(attempt);
+            self.rebuild_annotations();
+            self.set_error(format!(":goto: could not expand context: {error}"));
+            return;
+        }
+        if target_gap
+            .as_ref()
+            .is_some_and(|gap_id| !self.gap_has_new_source_line(gap_id, target_lineno))
+        {
+            if let Some(attempt) = gap_attempt.as_ref() {
+                self.restore_goto_gap(attempt);
+                self.rebuild_annotations();
+            }
+            self.set_error(format!(
+                ":goto: {}:{target_lineno} is unavailable in the displayed diff",
+                path.display()
+            ));
+            return;
+        }
+
+        let visibility = self.reveal_goto_target(file_idx, &hunk_keys);
+        let previous_file_idx = self.diff_state.current_file_idx;
+        if self.is_single_file_view && previous_file_idx != file_idx {
+            self.diff_state.current_file_idx = file_idx;
+            self.rebuild_annotations();
+        }
+        let FindSourceLineResult::Exact(annotation_idx) =
+            self.find_source_line_in_file(file_idx, target_lineno, LineSide::New)
+        else {
+            self.diff_state.current_file_idx = previous_file_idx;
+            self.restore_goto_visibility(visibility);
+            if let Some(attempt) = gap_attempt.as_ref() {
+                self.restore_goto_gap(attempt);
+            }
+            self.rebuild_annotations();
+            self.set_error(format!(
+                ":goto: {}:{target_lineno} is unavailable in the displayed diff",
+                path.display()
+            ));
+            return;
+        };
+
+        self.jump_to_file(file_idx);
+        self.move_cursor_to_annotation(annotation_idx);
+        self.center_cursor();
+        self.focused_panel = FocusedPanel::Diff;
+    }
+
+    fn restore_goto_gap(&mut self, attempt: &GotoGapAttempt) {
+        let lines = match attempt.direction {
+            ExpandDirection::Down | ExpandDirection::Both => {
+                self.expanded_top.get_mut(&attempt.gap_id)
+            }
+            ExpandDirection::Up => self.expanded_bottom.get_mut(&attempt.gap_id),
+        };
+        if let Some(lines) = lines {
+            match attempt.direction {
+                ExpandDirection::Down | ExpandDirection::Both => {
+                    lines.truncate(attempt.previous_len);
+                }
+                ExpandDirection::Up => {
+                    let added = lines.len().saturating_sub(attempt.previous_len);
+                    lines.drain(..added);
+                }
+            }
+        }
+        if !attempt.previously_present {
+            match attempt.direction {
+                ExpandDirection::Down | ExpandDirection::Both => {
+                    self.expanded_top.remove(&attempt.gap_id);
+                }
+                ExpandDirection::Up => {
+                    self.expanded_bottom.remove(&attempt.gap_id);
+                }
+            }
+        }
+    }
+
+    fn gap_has_new_source_line(&self, gap_id: &GapId, target_lineno: u32) -> bool {
+        self.expanded_top
+            .get(gap_id)
+            .into_iter()
+            .chain(self.expanded_bottom.get(gap_id))
+            .flatten()
+            .any(|line| line.new_lineno == Some(target_lineno))
+    }
+
+    fn goto_hunk_keys_to_reveal(
+        &self,
+        file_idx: usize,
+        target_hunks: &[usize],
+        target_gap: Option<&GapId>,
+    ) -> Vec<String> {
+        let file = &self.diff_files[file_idx];
+        let mut target_hunks = target_hunks.to_vec();
+        if let Some(gap_id) = target_gap {
+            if gap_id.hunk_idx < file.hunks.len() {
+                target_hunks.push(gap_id.hunk_idx);
+            }
+            if gap_id.hunk_idx > 0 {
+                target_hunks.push(gap_id.hunk_idx - 1);
+            }
+        }
+        target_hunks.sort_unstable();
+        target_hunks.dedup();
+        target_hunks
+            .into_iter()
+            .filter(|&hunk_idx| self.is_hunk_collapsed(file_idx, hunk_idx))
+            .filter_map(|hunk_idx| file.hunk_review_key(hunk_idx))
+            .collect()
+    }
+
+    fn reveal_goto_target(&mut self, file_idx: usize, hunk_keys: &[String]) -> GotoVisibility {
+        let file = &self.diff_files[file_idx];
+        let path = file.display_path().clone();
+        let unfold_file = self.is_file_collapsed(file);
+        let existing_hunk_overrides = self.hunk_visibility_overrides.get(&path);
+        let visibility = GotoVisibility {
+            file_override: self.file_visibility_overrides.get(&path).copied(),
+            hunk_map_existed: existing_hunk_overrides.is_some(),
+            hunk_overrides: hunk_keys
+                .iter()
+                .map(|key| {
+                    (
+                        key.clone(),
+                        existing_hunk_overrides.and_then(|overrides| overrides.get(key).copied()),
+                    )
+                })
+                .collect(),
+            path: path.clone(),
+        };
+
+        if unfold_file {
+            self.file_visibility_overrides.insert(path.clone(), false);
+        }
+        if !hunk_keys.is_empty() {
+            let overrides = self.hunk_visibility_overrides.entry(path).or_default();
+            for key in hunk_keys {
+                overrides.insert(key.clone(), false);
+            }
+        }
+        if unfold_file || !hunk_keys.is_empty() {
+            self.rebuild_annotations();
+        }
+        visibility
+    }
+
+    fn restore_goto_visibility(&mut self, visibility: GotoVisibility) {
+        match visibility.file_override {
+            Some(value) => {
+                self.file_visibility_overrides
+                    .insert(visibility.path.clone(), value);
+            }
+            None => {
+                self.file_visibility_overrides.remove(&visibility.path);
+            }
+        }
+        if !visibility.hunk_overrides.is_empty() {
+            let overrides = self
+                .hunk_visibility_overrides
+                .entry(visibility.path.clone())
+                .or_default();
+            for (key, previous) in visibility.hunk_overrides {
+                match previous {
+                    Some(value) => {
+                        overrides.insert(key, value);
+                    }
+                    None => {
+                        overrides.remove(&key);
+                    }
+                }
+            }
+            if !visibility.hunk_map_existed && overrides.is_empty() {
+                self.hunk_visibility_overrides.remove(&visibility.path);
+            }
+        }
+    }
+
     /// Like the free `find_source_line` but also resolves `ExpandedContext`
     /// annotations through `get_expanded_line` so newly-revealed context lines
     /// count toward the match.
     fn find_source_line_in_diff(&self, target_lineno: u32, side: LineSide) -> FindSourceLineResult {
-        let current_file = self.diff_state.current_file_idx;
+        self.find_source_line_in_file(self.diff_state.current_file_idx, target_lineno, side)
+    }
+
+    fn find_source_line_in_file(
+        &self,
+        target_file: usize,
+        target_lineno: u32,
+        side: LineSide,
+    ) -> FindSourceLineResult {
         let mut best: Option<(usize, u32)> = None;
 
         for (idx, annotation) in self.line_annotations.iter().enumerate() {
@@ -478,7 +776,7 @@ impl App {
                 }
                 _ => continue,
             };
-            if file_idx != current_file {
+            if file_idx != target_file {
                 continue;
             }
             if let Some(ln) = candidate {
@@ -828,96 +1126,6 @@ impl App {
         None
     }
 
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/left_navigation.rs
-    /// Render-line indices of every visible hunk header. Respects
-    /// single-file view (only the current file's hunks) and the
-    /// reviewed-collapse behavior in multi-file view (skipped entirely)
-    /// versus single-file view (body rendered under a banner).
-    pub(in crate::app) fn hunk_positions(&self) -> Vec<usize> {
-        let single = self.is_single_file_view;
-        let current_idx = self.diff_state.current_file_idx;
-        let mut positions = Vec::new();
-        let mut cumulative = self.review_comments_render_height();
-        for (file_idx, file) in self.diff_files.iter().enumerate() {
-            if single && file_idx != current_idx {
-                continue;
-            }
-            if !self.file_passes_filter(file) {
-                continue;
-            }
-            let path = file.display_path();
-
-            // Mutually exclusive, so only one file-state lookup per file.
-            if !single {
-                cumulative += 1; // File header
-                if self.is_file_collapsed(file) {
-                    // multi-file collapsed: no body, no trailing spacing
-                    continue;
-                }
-            } else if self.session.is_file_reviewed(path) {
-                cumulative += 1; // banner
-            }
-            if let Some(review) = self.session.files.get(path) {
-                cumulative += review.file_comments.len();
-            }
-            if file.is_binary || file.hunks.is_empty() {
-                cumulative += 1;
-            } else {
-                for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
-                    positions.push(cumulative);
-                    cumulative += 1;
-                    if !self.is_hunk_reviewed(file_idx, hunk_idx) {
-                        cumulative += hunk.lines.len();
-                    }
-                }
-            }
-            cumulative += 1; // trailing spacing or "next file" hint
-        }
-        positions
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/base_navigation.rs
-    /// Render-line indices of every visible hunk header. Respects
-    /// single-file view (only the current file's hunks) and the
-    /// reviewed-collapse behavior in multi-file view (skipped entirely)
-    /// versus single-file view (body rendered under a banner).
-    pub(in crate::app) fn hunk_positions(&self) -> Vec<usize> {
-        let single = self.is_single_file_view;
-        let current_idx = self.diff_state.current_file_idx;
-        let mut positions = Vec::new();
-        let mut cumulative = self.review_comments_render_height();
-        for (file_idx, file) in self.diff_files.iter().enumerate() {
-            if single && file_idx != current_idx {
-                continue;
-            }
-            let path = file.display_path();
-
-            // Mutually exclusive, so only one file-state lookup per file.
-            if !single {
-                cumulative += 1; // File header
-                if self.is_file_collapsed(file) {
-                    // multi-file collapsed: no body, no trailing spacing
-                    continue;
-                }
-            } else if self.session.is_file_reviewed(path) {
-                cumulative += 1; // banner
-            }
-            if let Some(review) = self.session.files.get(path) {
-                cumulative += review.file_comments.len();
-            }
-            if file.is_binary || file.hunks.is_empty() {
-                cumulative += 1;
-            } else {
-                for (hunk_idx, hunk) in file.hunks.iter().enumerate() {
-                    positions.push(cumulative);
-                    cumulative += 1;
-                    if !self.is_hunk_reviewed(file_idx, hunk_idx) {
-                        cumulative += hunk.lines.len();
-                    }
-                }
-            }
-            cumulative += 1; // trailing spacing or "next file" hint
-        }
-        positions
-=======
     /// Annotation indices of every visible file or hunk header. Because this
     /// reads the rendered annotation stream directly, context gaps, comments,
     /// and collapsed sections cannot shift navigation targets.
@@ -933,7 +1141,6 @@ impl App {
                 .then_some(line_idx)
             })
             .collect()
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
     }
 
     /// Move to a collapsible section and place its header at the top of the
@@ -987,7 +1194,6 @@ impl App {
                 return;
             }
         }
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/left_navigation.rs
         // Symmetric to next_hunk: in single-file view, fall through to the
         // previous file's last hunk so `[` keeps stepping backward across
         // files.
@@ -996,18 +1202,6 @@ impl App {
                 .rev()
                 .find(|&idx| self.file_idx_passes_filter(idx))
         {
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/base_navigation.rs
-        // Symmetric to next_hunk: in single-file view, fall through to the
-        // previous file's last hunk so `[` keeps stepping backward across
-        // files.
-        if self.is_single_file_view && self.diff_state.current_file_idx > 0 {
-            let prev_idx = self.diff_state.current_file_idx - 1;
-=======
-        // Symmetric to next_section: a single-file frame can continue at the
-        // previous file's last visible collapsible section.
-        if self.is_single_file_view && self.diff_state.current_file_idx > 0 {
-            let prev_idx = self.diff_state.current_file_idx - 1;
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-tPDhvG/right_navigation.rs
             self.jump_to_file(prev_idx);
             if let Some(&last) = self.section_header_positions().last() {
                 self.jump_to_section_header(last);
@@ -1082,18 +1276,12 @@ impl App {
     }
 
     pub(in crate::app) fn file_render_height(&self, file_idx: usize, file: &DiffFile) -> usize {
-<<<<<<< /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-H7hs6S/left_navigation.rs
         // Filtered out: renders nothing, so it must occupy no render lines or
         // every cumulative offset below it would drift.
         if !self.file_passes_filter(file) {
             return 0;
         }
-        if self.session.is_file_reviewed(file.display_path()) {
-||||||| /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-H7hs6S/base_navigation.rs
-        if self.session.is_file_reviewed(file.display_path()) {
-=======
-        if self.is_file_collapsed(file) {
->>>>>>> /var/folders/5q/bh02xyw91s9bjymzzlxqg9sm0000gn/T/jj-resolve-H7hs6S/right_navigation.rs
+        if self.is_file_collapsed(file) && !self.is_single_file_view {
             return 1; // collapsed: header only
         }
         1 + self.file_render_body_height(file_idx, file) // header + body

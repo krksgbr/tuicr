@@ -678,6 +678,13 @@ pub fn render_help(frame: &mut Frame, app: &mut App) {
         ]),
         Line::from(vec![
             Span::styled(
+                "  :goto path:N ",
+                Style::default().add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("Jump to exact new-side line N in a displayed repo-relative file"),
+        ]),
+        Line::from(vec![
+            Span::styled(
                 "  Tab       ",
                 Style::default().add_modifier(Modifier::BOLD),
             ),

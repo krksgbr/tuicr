@@ -171,6 +171,7 @@ In command mode,
 |---------|--------|
 | `:{N}` | Jump to new-side line N in current file |
 | `:o{N}` | Jump to old-side line N in current file (matches deletions) |
+| `:goto <repo-relative-path>:<new-side-line>` | Jump to an exact new-side line in a uniquely displayed file |
 | `:w` | Save session |
 | `:e` (`:reload`) | Reload diff files |
 | `:edit` | Open focused file in `$EDITOR` |
